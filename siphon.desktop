@@ -1,0 +1,10 @@
+#!/usr/bin/env xdg-open
+[Desktop Entry]
+Type=Application
+Name=Siphon
+Comment=SIP softphone (baresip)
+Exec="/home/fireflyzwish/Projects/SIPhone Mini/run.sh"
+Terminal=false
+Categories=Network;Telephony;
+Icon=/home/fireflyzwish/Projects/SIPhone Mini/siphon.svg
+X-GNOME-Autostart-enabled=true

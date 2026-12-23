@@ -1,0 +1,194 @@
+"""Запись звонков через PipeWire (pw-record).
+
+В baresip 1.1.0 нативной записи нет (aufile.so только читает WAV и пишет
+speaker.wav), поэтому запись реализована на уровне приложения:
+  pw-record --target <source> --format s16 --rate 8000 --channels 1 <file>.wav
+
+Источника по умолчанию:
+  * "mix"    — виртуальный source-микшер из микрофона и вывода baresip
+               (создаётся через pw-loopback; см. ensure_mix_source),
+  * "input"  — запись только микрофона,
+  * "monitor"— запись только удалённого аудио (монитор вывода).
+"""
+from __future__ import annotations
+
+import os
+import pwd
+import subprocess
+import time
+from pathlib import Path
+from typing import Callable
+
+from i18n import tr
+
+
+def real_home() -> Path:
+    """Домашний каталог пользователя (не песочница Unsloth Studio)."""
+    override = os.environ.get("SIPHON_HOME")
+    if override:
+        return Path(override)
+    try:
+        return Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except KeyError:
+        return Path.home()
+
+
+RECORD_DIR = real_home() / "Records" / "Siphon"
+
+
+class Recorder:
+    def __init__(self, out_dir: Path | None = None,
+                 on_state: Callable[[bool, str], None] | None = None) -> None:
+        self.out_dir = out_dir or RECORD_DIR
+        self.on_state = on_state
+        self._proc: subprocess.Popen | None = None
+        self._path: Path | None = None
+        self._loopbacks: list[subprocess.Popen] = []
+        self._mix_created = False
+        self.mode = "mix"
+
+    @property
+    def active(self) -> bool:
+        return bool(self._proc and self._proc.poll() is None)
+
+    @property
+    def current_path(self) -> Path | None:
+        return self._path
+
+    def _notify(self, active: bool, text: str) -> None:
+        if self.on_state:
+            self.on_state(active, text)
+
+    # ----------_pipe wire helpers ----------
+
+    @staticmethod
+    def _run(cmd: list[str], timeout: float = 3.0) -> str:
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            return p.stdout + p.stderr
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+
+    def available(self) -> bool:
+        return bool(self._run(["which", "pw-record"]).strip())
+
+    def _default_sink(self) -> str:
+        out = self._run(["pactl", "get-default-sink"])
+        return out.strip()
+
+    def _input_source(self) -> str:
+        out = self._run(["pactl", "get-default-source"])
+        return out.strip()
+
+    def ensure_mix_source(self) -> str | None:
+        """Создаёт виртуальный source 'SiphonRecording', миксующий микрофон и вывод.
+
+        Схема:
+          <default-sink>.monitor --[pw-loopback]--> SiphonRecSink
+          <default-source>       --[pw-loopback]--> SiphonRecSink
+          pw-record --target SiphonRecSink.monitor
+        """
+        out = self._run(["pactl", "list", "short", "sources"])
+        for line in out.splitlines():
+            if "SiphonRecSink.monitor" in line:
+                return "SiphonRecSink.monitor"
+
+        sink = self._default_sink()
+        src = self._input_source()
+        if not sink:
+            return None
+        # Создаём null-sink, в который сводим оба потока
+        r = self._run(["pactl", "load-module", "module-null-sink",
+                       "sink_name=SiphonRecSink",
+                       "sink_properties=device.description=Siphon_Recording_Mix"])
+        if "Failure" in r and "SiphonRecSink" not in self._run(["pactl", "list", "short", "sinks"]):
+            return None
+
+        if sink:
+            p = subprocess.Popen(
+                ["pw-loopback", "--capture", f"{sink}.monitor",
+                 "--playback", "SiphonRecSink", "--latency", "100ms"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self._loopbacks.append(p)
+        if src and src != "SiphonRecSink.monitor":
+            p = subprocess.Popen(
+                ["pw-loopback", "--capture", src,
+                 "--playback", "SiphonRecSink", "--latency", "100ms"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self._loopbacks.append(p)
+        time.sleep(0.6)
+        return "SiphonRecSink.monitor"
+
+    def _pick_target(self) -> str | None:
+        if not self.available():
+            return None
+        if self.mode == "input":
+            return self._input_source() or None
+        if self.mode == "monitor":
+            s = self._default_sink()
+            return f"{s}.monitor" if s else None
+        return self.ensure_mix_source()
+
+    # ---------- запись ----------
+
+    def start(self, label: str = "call") -> Path | None:
+        if self.active:
+            return self._path
+        target = self._pick_target()
+        if not target:
+            self._notify(False, tr("PipeWire/recording source unavailable"))
+            return None
+
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in label)[:40]
+        path = self.out_dir / f"{stamp}-{safe}.wav"
+
+        cmd = ["pw-record", "--target", target, "--format", "s16",
+               "--rate", "16000", "--channels", "1", str(path)]
+        try:
+            self._proc = subprocess.Popen(
+                cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as exc:
+            self._notify(False, tr("failed to start recording: {exc}",
+                                   exc=exc))
+            return None
+        self._path = path
+        self._notify(True, tr("recording: {name}", name=path.name))
+        return path
+
+    def stop(self) -> Path | None:
+        proc = self._proc
+        self._proc = None
+        path = self._path
+        self._path = None
+        if proc and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        # убираем только созданные нами loopback-процессы
+        for p in self._loopbacks:
+            if p.poll() is None:
+                p.terminate()
+                try:
+                    p.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+        self._loopbacks.clear()
+        # модуль null-sink оставляем загруженным (переиспользуется следующей записью)
+        if path and path.exists() and path.stat().st_size > 44:
+            self._notify(False, tr("saved: {path}", path=path))
+        elif path:
+            self._notify(False, tr("recording empty"))
+        return path
+
+    def cleanup(self) -> None:
+        self.stop()
+        # выгружаем наш null-sink
+        out = self._run(["pactl", "list", "short", "modules"])
+        for line in out.splitlines():
+            if "module-null-sink" in line and "SiphonRecSink" in line:
+                idx = line.split()[0]
+                self._run(["pactl", "unload-module", idx])

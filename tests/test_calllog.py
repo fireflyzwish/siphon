@@ -1,0 +1,101 @@
+"""Журнал звонков: направление и статус не должны путаться."""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import conftest_path  # noqa: F401
+
+from calllog import CallLog, format_peer
+
+
+class TestFormatPeer(unittest.TestCase):
+    def test_sip_uri(self):
+        self.assertEqual(format_peer("sip:101@127.0.0.1"), "101")
+
+    def test_plain_number(self):
+        self.assertEqual(format_peer("101"), "101")
+
+    def test_uri_params_stripped(self):
+        self.assertEqual(format_peer("sip:101@host;transport=udp"), "101")
+
+
+class TestCallLogDirections(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()) / "calllog.csv"
+        self.log = CallLog(path=self.tmp)
+
+    def _ev(self, etype, cid, **kw):
+        d = {"type": etype, "id": cid, "class": "call",
+             "peeruri": "sip:101@x"}
+        d.update(kw)
+        return d
+
+    def _run(self, events, recording=None):
+        for e in events:
+            self.log.on_event(e, recording)
+        rows = self.log.load()
+        return rows[-1] if rows else None
+
+    def test_outgoing_answered_stays_outgoing(self):
+        """Исходящий, который сняли, НЕ становится 'входящим отвеченным'."""
+        row = self._run([
+            self._ev("CALL_OUTGOING", "a1"),
+            self._ev("CALL_RINGING", "a1"),
+            self._ev("CALL_ESTABLISHED", "a1"),
+            self._ev("CALL_CLOSED", "a1"),
+        ])
+        self.assertEqual(row["direction"], "outgoing")
+        self.assertEqual(row["status"], "outgoing")
+
+    def test_incoming_answered(self):
+        row = self._run([
+            self._ev("CALL_INCOMING", "b1"),
+            self._ev("CALL_ESTABLISHED", "b1"),
+            self._ev("CALL_CLOSED", "b1"),
+        ])
+        self.assertEqual(row["direction"], "incoming")
+        self.assertEqual(row["status"], "answered")
+
+    def test_incoming_missed(self):
+        row = self._run([
+            self._ev("CALL_INCOMING", "c1"),
+            self._ev("CALL_CLOSED", "c1", param="Connection reset by user"),
+        ])
+        self.assertEqual(row["direction"], "incoming")
+        self.assertEqual(row["status"], "missed")
+
+    def test_established_without_prior_event(self):
+        """Если CALL_RINGING не пришёл, направление всё равно outgoing."""
+        row = self._run([
+            self._ev("CALL_ESTABLISHED", "d1"),
+            self._ev("CALL_CLOSED", "d1"),
+        ])
+        self.assertEqual(row["direction"], "outgoing")
+
+    def test_recording_recorded(self):
+        row = self._run([
+            self._ev("CALL_INCOMING", "e1"),
+            self._ev("CALL_ESTABLISHED", "e1"),
+            self._ev("CALL_CLOSED", "e1"),
+        ], recording="/tmp/x.wav")
+        self.assertEqual(row["recording"], "/tmp/x.wav")
+
+
+class TestDuration(unittest.TestCase):
+    def test_zero_is_empty(self):
+        self.assertEqual(CallLog.format_duration(0), "")
+
+    def test_minutes(self):
+        self.assertEqual(CallLog.format_duration(65), "1:05")
+
+    def test_hours(self):
+        self.assertEqual(CallLog.format_duration(3661), "1:01:01")
+
+    def test_garbage(self):
+        self.assertEqual(CallLog.format_duration("abc"), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

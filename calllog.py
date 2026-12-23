@@ -1,0 +1,118 @@
+"""Журнал звонков Siphon (CSV, UTF-8).
+
+Строка: timestamp,direction,peer,status,recording,duration
+  direction: outgoing / incoming
+  status:    answered / missed / outgoing / failed
+  duration:  секунды разговора (0 для неотвеченных)
+"""
+from __future__ import annotations
+
+import csv
+import re
+import time
+from pathlib import Path
+
+from recorder import real_home
+
+LOG_PATH = real_home() / ".local" / "share" / "siphone" / "calllog.csv"
+
+
+def format_peer(uri: str) -> str:
+    s = re.sub(r"^sips?:", "", uri or "", flags=re.IGNORECASE)
+    s = s.split(";", 1)[0].split("?", 1)[0]
+    return s.split("@", 1)[0] if "@" in s else s
+
+
+class CallLog:
+    def __init__(self, path: Path = LOG_PATH) -> None:
+        self.path = path
+        self._active: dict[str, dict] = {}
+
+    def load(self) -> list[dict]:
+        if not self.path.exists():
+            return []
+        try:
+            with self.path.open("r", encoding="utf-8", newline="") as fh:
+                return [r for r in csv.DictReader(fh) if r.get("peer")]
+        except (OSError, csv.Error):
+            return []
+
+    @staticmethod
+    def format_duration(seconds) -> str:
+        """Секунды → `M:SS` или `H:MM:SS`; пусто для 0."""
+        try:
+            sec = int(float(seconds or 0))
+        except (TypeError, ValueError):
+            return ""
+        if sec <= 0:
+            return ""
+        h, rem = divmod(sec, 3600)
+        m, s = divmod(rem, 60)
+        return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+    def _append(self, row: dict) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        new = not self.path.exists() or self.path.stat().st_size == 0
+        with self.path.open("a", encoding="utf-8", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=(
+                "timestamp", "direction", "peer", "status", "recording", "duration"))
+            if new:
+                w.writeheader()
+            w.writerow(row)
+
+    def on_event(self, event: dict, recording: str | None = None) -> None:
+        """Обновляет журнал по событию baresip."""
+        etype = event.get("type", "")
+        cid = event.get("id")
+        direction = event.get("direction", "")
+        peer = format_peer(event.get("peeruri", ""))
+
+        # Направление определяем строго по факту входящего события:
+        # всё остальное — исходящее. Раньше direction брался из события,
+        # и исходящий звонок мог попасть в журнал как входящий.
+        is_incoming = etype == "CALL_INCOMING"
+
+        if etype == "CALL_INCOMING" and cid:
+            self._active[cid] = {"direction": "incoming", "peer": peer,
+                                 "status": "missed", "ts": time.time()}
+        elif etype in ("CALL_OUTGOING", "CALL_RINGING", "CALL_PROGRESS") and cid:
+            if cid not in self._active:
+                self._active[cid] = {"direction": "outgoing", "peer": peer,
+                                     "status": "outgoing", "ts": time.time()}
+        elif etype in ("CALL_ESTABLISHED", "CALL_ANSWERED") and cid:
+            rec = self._active.get(cid)
+            if rec is None:
+                rec = {"direction": "outgoing" if not is_incoming else "incoming",
+                       "peer": peer, "status": "outgoing", "ts": time.time()}
+                self._active[cid] = rec
+            # Исходящий, который сняли трубку, остаётся «исходящим» —
+            # он не может быть «входящим отвеченным».
+            rec["status"] = "answered" if rec["direction"] == "incoming" else "outgoing"
+            rec["peer"] = rec.get("peer") or peer
+            rec["established"] = time.time()
+        elif etype == "CALL_CLOSED" and cid:
+            rec = self._active.pop(cid, None)
+            if rec is None:
+                # Предыдущих событий нет: звонок не отслеживался
+                # (пропущены ранние события или перезапуск приложения).
+                # «Отвеченным» без CALL_ESTABLISHED не назовём — так
+                # мгновенно оборвавшиеся вызовы раньше попадали в
+                # журнал как «отвечен».
+                rec = {"direction": direction or ("incoming" if is_incoming else "outgoing"),
+                       "peer": peer,
+                       "status": "missed" if (direction or "") == "incoming" else "failed",
+                       "ts": time.time()}
+            reason = str(event.get("param", ""))
+            if rec["status"] == "missed" and "Connection reset by user" in reason:
+                # входящий, который мы отклонили, остаётся missed
+                pass
+            started = rec.get("established")
+            duration = int(max(0, time.time() - started)) if started else 0
+            self._append({
+                "timestamp": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(rec["ts"])),
+                "direction": rec["direction"],
+                "peer": rec["peer"],
+                "status": rec["status"],
+                "recording": recording or "",
+                "duration": duration,
+            })

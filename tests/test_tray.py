@@ -1,0 +1,94 @@
+"""Трей: окно не должно исчезать бесследно, если иконки в панели нет."""
+import sys
+import unittest
+from pathlib import Path
+
+from PyQt6.QtWidgets import QApplication
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import conftest_path  # noqa: F401
+
+import app as appmod
+import tray as traymod
+from tray import Tray
+
+
+def _pump():
+    app = QApplication.instance()
+    for _ in range(5):
+        app.processEvents()
+
+
+class _FakeTrayIcon:
+    available = True
+
+    @classmethod
+    def isSystemTrayAvailable(cls):
+        return cls.available
+
+
+class TestAvailable(unittest.TestCase):
+    def setUp(self):
+        self._orig_icon_cls = traymod.QSystemTrayIcon
+
+    def tearDown(self):
+        traymod.QSystemTrayIcon = self._orig_icon_cls
+
+    def _tray(self, visible=True, icon=True, sys_available=True):
+        t = Tray.__new__(Tray)
+        t._tray = object()
+        t._visible = visible
+        t.icon = icon
+        _FakeTrayIcon.available = sys_available
+        traymod.QSystemTrayIcon = _FakeTrayIcon
+        return t
+
+    def test_visible_icon_and_system_tray_means_available(self):
+        self.assertTrue(self._tray(True, True, True).available())
+
+    def test_hidden_tray_means_unavailable(self):
+        self.assertFalse(self._tray(False, True, True).available())
+
+    def test_missing_icon_means_unavailable(self):
+        self.assertFalse(self._tray(True, None, True).available())
+
+    def test_system_tray_unavailable_means_unavailable(self):
+        """Прятать окно нельзя, если системный трей пропал."""
+        self.assertFalse(self._tray(True, True, False).available())
+
+    def test_real_tray_offscreen_reports_unavailable(self):
+        t = Tray(lambda: None, lambda: None, lambda: None,
+                 lambda: None, lambda: None, lambda: None)
+        if not traymod.QSystemTrayIcon.isSystemTrayAvailable():
+            self.assertFalse(t.available())
+
+
+class TestMinimizeSafety(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.win = appmod.MainWindow()
+        cls.win.show()
+        _pump()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.win._cleanup()
+        cls.win.close()
+
+    def test_unavailable_tray_does_not_hide(self):
+        self.win.tray.available = lambda: False
+        self.win._minimize_window()
+        _pump()
+        self.assertFalse(self.win.isHidden())
+
+    def test_delete_event_quits_when_tray_unavailable(self):
+        self.win.tray.available = lambda: False
+        self.win.settings.data["close_action"] = "tray"
+        try:
+            self.assertFalse(self.win._on_delete_event(self.win, None))
+        finally:
+            self.win.settings.data["close_action"] = "ask"
+
+
+if __name__ == "__main__":
+    unittest.main()

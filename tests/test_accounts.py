@@ -1,0 +1,176 @@
+"""Список аккаунтов: разбор, добавление, обновление, удаление, комбобокс."""
+import sys
+import unittest
+from pathlib import Path
+
+from PyQt6.QtWidgets import QApplication, QPushButton
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import conftest_path  # noqa: F401
+
+import app as appmod
+
+
+def _pump():
+    app = QApplication.instance()
+    for _ in range(5):
+        app.processEvents()
+
+
+class TestAccountList(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.win = appmod.MainWindow()
+        cls.win.show()
+        _pump()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.win._cleanup()
+        cls.win.close()
+
+    def setUp(self):
+        self.w = self.win
+        self._saved = dict(self.w.settings.data)
+        self._restarts = 0
+        self.w._do_restart = lambda: setattr(
+            self, "_restarts", self._restarts + 1) or False
+
+    def tearDown(self):
+        self.w.settings.data.clear()
+        self.w.settings.data.update(self._saved)
+        self.w.settings.save()
+
+    # ---------- разбор списка ----------
+
+    def test_parse_empty(self):
+        self.w.settings.data["accounts"] = ""
+        self.assertEqual(self.w._accounts(), [])
+
+    def test_parse_pairs(self):
+        self.w.settings.data["accounts"] = "01|Оператор 01;02|Оператор 02"
+        self.assertEqual(self.w._accounts(),
+                         [("01", "Оператор 01"), ("02", "Оператор 02")])
+
+    def test_parse_user_without_name(self):
+        self.w.settings.data["accounts"] = "01"
+        self.assertEqual(self.w._accounts(), [("01", "01")])
+
+    def test_parse_garbage_is_skipped(self):
+        self.w.settings.data["accounts"] = "01|x;;; ;|без логина"
+        self.assertEqual(self.w._accounts(), [("01", "x")])
+
+    # ---------- добавление ----------
+
+    def test_remember_adds_current(self):
+        self.w.settings.data["accounts"] = ""
+        self.w.settings.data["user"] = "01"
+        self.w.settings.data["display_name"] = "Оператор 01"
+        self.w._remember_account()
+        self.assertIn(("01", "Оператор 01"), self.w._accounts())
+        self.assertEqual(self.w.settings.data["active_account"], "01")
+
+    def test_remember_updates_existing_name(self):
+        self.w.settings.data["accounts"] = "01|Старое имя"
+        self.w.settings.data["user"] = "01"
+        self.w.settings.data["display_name"] = "Новое имя"
+        self.w._remember_account()
+        self.assertEqual(self.w._accounts(), [("01", "Новое имя")])
+
+    def test_remember_keeps_other_accounts(self):
+        self.w.settings.data["accounts"] = "02|Оператор 02"
+        self.w.settings.data["user"] = "01"
+        self.w.settings.data["display_name"] = "Оператор 01"
+        self.w._remember_account()
+        self.assertEqual(sorted(u for u, _ in self.w._accounts()),
+                         ["01", "02"])
+
+    def test_remember_without_user_does_nothing(self):
+        self.w.settings.data["accounts"] = "02|Оператор 02"
+        self.w.settings.data["user"] = "  "
+        self.w._remember_account()
+        self.assertEqual([u for u, _ in self.w._accounts()], ["02"])
+
+    def test_remember_falls_back_to_user_as_name(self):
+        self.w.settings.data["accounts"] = ""
+        self.w.settings.data["user"] = "07"
+        self.w.settings.data["display_name"] = ""
+        self.w._remember_account()
+        self.assertEqual(self.w._accounts(), [("07", "07")])
+
+    # ---------- удаление ----------
+
+    def test_delete_removes_and_switches(self):
+        self.w.settings.data["accounts"] = "01|А;02|Б"
+        self.w.settings.data["active_account"] = "01"
+        self.assertTrue(self.w._delete_account("01"))
+        self.assertEqual([u for u, _ in self.w._accounts()], ["02"])
+        self.assertEqual(self.w.settings.data["active_account"], "02")
+
+    def test_delete_last_clears_active(self):
+        self.w.settings.data["accounts"] = "01|А"
+        self.w.settings.data["active_account"] = "01"
+        self.assertTrue(self.w._delete_account("01"))
+        self.assertEqual(self.w._accounts(), [])
+        self.assertEqual(self.w.settings.data["active_account"], "")
+
+    def test_delete_unknown_is_noop(self):
+        self.w.settings.data["accounts"] = "01|А"
+        self.w.settings.data["active_account"] = "01"
+        self.assertFalse(self.w._delete_account("99"))
+        self.assertEqual([u for u, _ in self.w._accounts()], ["01"])
+
+    # ---------- комбобокс ----------
+
+    def test_combo_reflects_list(self):
+        self.w.settings.data["accounts"] = "01|Оператор 01;02|Оператор 02"
+        self.w.settings.data["active_account"] = "01"
+        self.w._refresh_account_combo()
+        self.assertEqual(self.w.account_combo.currentData(), "01")
+        self.assertGreaterEqual(self.w.account_combo.count(), 2)
+
+    def test_combo_selects_active_account(self):
+        self.w.settings.data["accounts"] = "01|А;02|Б"
+        self.w.settings.data["active_account"] = "02"
+        self.w._refresh_account_combo()
+        self.assertEqual(self.w.account_combo.currentData(), "02")
+
+    def test_combo_picks_first_when_active_missing(self):
+        self.w.settings.data["accounts"] = "01|А;02|Б"
+        self.w.settings.data["active_account"] = "99"
+        self.w._refresh_account_combo()
+        self.assertEqual(self.w.account_combo.currentData(), "01")
+        self.assertEqual(self.w.settings.data["active_account"], "01")
+
+    # ---------- кнопка удаления ----------
+
+    def test_seed_from_current_user(self):
+        self.w.settings.data["accounts"] = ""
+        self.w.settings.data["user"] = "07"
+        self.w.settings.data["display_name"] = "Сидьмой"
+        self.w._accounts_seeded = False
+        self.w._refresh_account_combo()
+        self.assertEqual(self.w._accounts(), [("07", "Сидьмой")])
+        self.assertEqual(self.w.account_combo.currentData(), "07")
+
+    def test_seed_keeps_display_name_fallback(self):
+        self.w.settings.data["accounts"] = ""
+        self.w.settings.data["user"] = "08"
+        self.w.settings.data["display_name"] = ""
+        self.w._accounts_seeded = False
+        self.w._refresh_account_combo()
+        self.assertEqual(self.w._accounts(), [("08", "08")])
+
+    def test_no_seed_without_user(self):
+        self.w.settings.data["accounts"] = ""
+        self.w.settings.data["user"] = ""
+        self.w._refresh_account_combo()
+        self.assertEqual(self.w._accounts(), [])
+
+    def test_delete_button_exists(self):
+        self.assertTrue(hasattr(self.w, "del_account_btn"))
+        self.assertIsInstance(self.w.del_account_btn, QPushButton)
+
+
+if __name__ == "__main__":
+    unittest.main()

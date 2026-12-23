@@ -1,0 +1,197 @@
+"""Настройки: сохранение, close_action, пароль не в открытом виде."""
+import os
+import stat
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import conftest_path  # noqa: F401
+
+import app as appmod
+
+
+class SettingsTestCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self._orig_home = appmod.real_home
+        self._orig_creds = appmod.credentials
+        appmod.real_home = lambda: self.tmp
+        # отключаем keyring, чтобы не трогать настоящую сессию
+        class FakeCreds:
+            @staticmethod
+            def available():
+                return False
+
+            @staticmethod
+            def load_password(_k):
+                return None
+
+            @staticmethod
+            def save_password(_k, _v):
+                return None
+        appmod.credentials = FakeCreds()
+
+    def tearDown(self):
+        appmod.real_home = self._orig_home
+        appmod.credentials = self._orig_creds
+
+    def _settings(self):
+        return appmod.Settings()
+
+    def test_defaults(self):
+        s = self._settings()
+        self.assertEqual(s.data["close_action"], "ask")
+        self.assertEqual(s.data["dnd"], "false")
+        self.assertEqual(s.data["answermode"], "manual")
+        self.assertEqual(s.data["audio_source"], "alsa,default")
+        self.assertEqual(s.data["audio_player"], "alsa,default")
+        self.assertEqual(s.data["language"], "ru")
+
+    def test_language_roundtrip(self):
+        s = self._settings()
+        s.data["language"] = "it"
+        s.save()
+        self.assertEqual(self._settings().data["language"], "it")
+
+    def test_audio_roundtrip(self):
+        s = self._settings()
+        s.data["audio_source"] = "pulse,alsa_input.usb.mic"
+        s.data["audio_player"] = "pulse,alsa_output.usb.speakers"
+        s.data["audio_alert"] = "pulse,alsa_output.usb.speakers"
+        s.save()
+        s2 = self._settings()
+        self.assertEqual(s2.data["audio_source"], "pulse,alsa_input.usb.mic")
+        self.assertEqual(s2.data["audio_player"],
+                         "pulse,alsa_output.usb.speakers")
+        self.assertEqual(s2.data["audio_alert"],
+                         "pulse,alsa_output.usb.speakers")
+
+    def test_save_and_load_roundtrip(self):
+        s = self._settings()
+        s.data["user"] = "01"
+        s.data["domain"] = "127.0.0.1"
+        s.data["display_name"] = "Тест"
+        s.save()
+
+        s2 = self._settings()
+        self.assertEqual(s2.data["user"], "01")
+        self.assertEqual(s2.data["domain"], "127.0.0.1")
+        self.assertEqual(s2.data["display_name"], "Тест")
+
+    def test_file_permissions_0600(self):
+        s = self._settings()
+        s.data["user"] = "u"
+        s.save()
+        mode = stat.S_IMODE(s.path.stat().st_mode)
+        self.assertEqual(mode, 0o600, f"права файла: {oct(mode)}")
+
+    def test_close_action_persists(self):
+        s = self._settings()
+        s.data["close_action"] = "tray"
+        s.save()
+        self.assertEqual(self._settings().data["close_action"], "tray")
+
+    def test_dnd_persists(self):
+        s = self._settings()
+        s.data["dnd"] = "true"
+        s.save()
+        self.assertEqual(self._settings().data["dnd"], "true")
+
+    def test_unknown_keys_ignored_on_load(self):
+        s = self._settings()
+        s.path.parent.mkdir(parents=True, exist_ok=True)
+        s.path.write_text("bogus_key=1\nuser=42\n", encoding="utf-8")
+        s2 = self._settings()
+        self.assertFalse(hasattr(s2, "bogus_key"))
+        self.assertNotIn("bogus_key", s2.data)
+        self.assertEqual(s2.data["user"], "42")
+
+    def test_comments_skipped(self):
+        s = self._settings()
+        s.path.parent.mkdir(parents=True, exist_ok=True)
+        s.path.write_text("# comment\nuser=7\n", encoding="utf-8")
+        self.assertEqual(self._settings().data["user"], "7")
+
+    def test_password_not_written_to_file(self):
+        """С keyring пароль не должен попадать в файл."""
+        class Creds:
+            store = {}
+
+            @staticmethod
+            def available():
+                return True
+
+            @staticmethod
+            def load_password(k):
+                return Creds.store.get(k)
+
+            @staticmethod
+            def save_password(k, v):
+                Creds.store[k] = v
+
+        appmod.credentials = Creds()
+        s = self._settings()
+        s.data["user"] = "01"
+        s.data["domain"] = "h"
+        s.data["password"] = "secret123"
+        s.save()
+        text = s.path.read_text(encoding="utf-8")
+        self.assertNotIn("secret123", text,
+                         "пароль утёк в открытый файл")
+        self.assertEqual(Creds.store.get("01@h"), "secret123")
+
+    def test_fallback_keeps_password_file_when_keyring_unavailable(self):
+        """Без keyring пароль хранится в файле 0600 (совместимость)."""
+        s = self._settings()
+        s.data["user"] = "01"
+        s.data["domain"] = "h"
+        s.data["password"] = "secret123"
+        s.save()
+        self.assertIn("password=secret123",
+                      s.path.read_text(encoding="utf-8"))
+        self.assertEqual(stat.S_IMODE(s.path.stat().st_mode), 0o600)
+
+
+class TestCredentialsLocked(unittest.TestCase):
+    """Заблокированная коллекция не должна вызывать запрос пароля."""
+
+    def setUp(self):
+        import credentials
+        self.creds = credentials
+        credentials.reset_cache()
+        self._orig_unlocked = credentials._secret_service_unlocked
+
+    def tearDown(self):
+        self.creds._secret_service_unlocked = self._orig_unlocked
+        self.creds.reset_cache()
+
+    def test_locked_collection_gives_no_backend(self):
+        self.creds._secret_service_unlocked = lambda: False
+        self.assertFalse(self.creds.available())
+        self.assertIsNone(self.creds.load_password("01@h"))
+        self.assertFalse(self.creds.save_password("01@h", "x"))
+        # delete_password не должен падать
+        self.creds.delete_password("01@h")
+
+    def test_unlocked_flag_false_on_exception(self):
+        """Если Secret Service недоступен — False, без исключения."""
+        self.creds._secret_service_unlocked = self._orig_unlocked
+        import builtins
+        real_import = builtins.__import__
+
+        def fake_import(name, *args, **kwargs):
+            if name == "secretstorage":
+                raise ImportError("no secretstorage")
+            return real_import(name, *args, **kwargs)
+
+        builtins.__import__ = fake_import
+        try:
+            self.assertFalse(self.creds._secret_service_unlocked())
+        finally:
+            builtins.__import__ = real_import
+
+
+if __name__ == "__main__":
+    unittest.main()

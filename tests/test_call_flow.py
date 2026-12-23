@@ -1,0 +1,289 @@
+"""Сценарий звонка: события baresip, кнопки, DTMF, перевод, история."""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from PyQt6.QtWidgets import QApplication
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import conftest_path  # noqa: F401
+
+import app as appmod
+from calllog import CallLog
+
+
+def _pump():
+    app = QApplication.instance()
+    for _ in range(5):
+        app.processEvents()
+
+
+class _FakeRecorder:
+    def __init__(self, recording="", out_dir=None):
+        self.active = False
+        self.out_dir = out_dir or Path(tempfile.mkdtemp())
+        self.actions = []
+        self._recording = recording
+
+    def start(self, label="call"):
+        self.active = True
+        self.actions.append(("start", label))
+        return self.out_dir / "rec.wav"
+
+    def stop(self):
+        self.active = False
+        self.actions.append(("stop",))
+        return Path(self._recording) if self._recording else None
+
+    def cleanup(self):
+        self.stop()
+
+
+class TestCallFlow(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.win = appmod.MainWindow()
+        cls.win.show()
+        _pump()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.win._cleanup()
+        cls.win.close()
+
+    def setUp(self):
+        w = self.win
+        self.w = w
+        self._saved = dict(w.settings.data)
+        w.settings.data.update({
+            "domain": "127.0.0.1",
+            "user": "01",
+            "display_name": "Тест",
+            "outbound": "sip:127.0.0.1:5060",
+        })
+        w._sent = []
+        w._send = lambda *a, **k: w._sent.append(a)
+        w._refresh_calls = lambda: None
+        w._phase = "idle"
+        w._calls = {}
+        w._held = False
+        w._muted = False
+        w._incoming_peer = None
+        w._pending_dtmf = ""
+        w._auto_record = True
+        w.number_entry.setText("")
+        w.calllog = CallLog(path=Path(tempfile.mkdtemp()) / "calllog.csv")
+        self.rec = _FakeRecorder(
+            recording=str(Path(tempfile.mkdtemp()) / "rec.wav"))
+        w.recorder = self.rec
+        w._load_history()
+        w._update_call_controls()
+        w._show_call_state("")
+
+    def tearDown(self):
+        w = self.w
+        w.settings.data.clear()
+        w.settings.data.update(self._saved)
+        w._phase = "idle"
+        w._calls = {}
+        w._update_call_controls()
+        w._show_call_state("")
+        w.number_entry.setText("")
+
+    # ---------- набор номера ----------
+
+    def test_dial_target_uses_outbound_port(self):
+        self.assertEqual(self.w._dial_target_for("101"),
+                         "sip:101@127.0.0.1:5060")
+        self.assertEqual(self.w._dial_target_for("sip:101@host"),
+                         "sip:101@host")
+
+    def test_dial_target_parses_dtmf_suffix(self):
+        self.w.number_entry.setText("101, 12#34")
+        self.assertEqual(self.w._dial_target(), "sip:101@127.0.0.1:5060")
+        self.assertEqual(self.w._pending_dtmf, "12#34")
+
+    def test_do_call_sends_dial(self):
+        self.w.number_entry.setText("101")
+        self.w._do_call()
+        self.assertIn(("dial", "sip:101@127.0.0.1:5060"), self.w._sent)
+
+    # ---------- ход вызова ----------
+
+    def test_outgoing_then_established(self):
+        w = self.w
+        w.number_entry.setText("101,5#")
+        w._do_call()
+        w._sent.clear()
+        w._handle_event({"type": "CALL_OUTGOING", "class": "call",
+                         "id": "c1", "direction": "outgoing",
+                         "peeruri": "sip:101@127.0.0.1:5060"})
+        self.assertEqual(w._phase, "outgoing")
+        self.assertIn("101", w.call_state.text())
+        self.assertFalse(w.hold_btn.isEnabled())
+        self.assertFalse(w.mute_btn.isEnabled())
+
+        w._handle_event({"type": "CALL_ESTABLISHED", "class": "call",
+                         "id": "c1", "peeruri": "sip:101@127.0.0.1:5060"})
+        self.assertEqual(w._phase, "active")
+        self.assertTrue(w.hold_btn.isEnabled())
+        self.assertTrue(w.mute_btn.isEnabled())
+        self.assertEqual(self.rec.actions, [("start", "101")])
+        # отложенная DTMF-последовательность ушла после ответа
+        self.assertIn(("sndcode", "5#"), w._sent)
+
+    def test_keypad_sends_dtmf_only_in_active_call(self):
+        w = self.w
+        w._on_key_clicked("7")
+        self.assertEqual(w.number_entry.text(), "7")
+        self.assertEqual(w._sent, [])
+
+        w._handle_event({"type": "CALL_ESTABLISHED", "class": "call",
+                         "id": "c1", "peeruri": "sip:101@h"})
+        w._sent.clear()
+        w.number_entry.setText("")
+        w._on_key_clicked("7")
+        self.assertEqual(w.number_entry.text(), "")
+        self.assertIn(("sndcode", "7"), w._sent)
+
+    def test_hold_and_mute_gated_by_active_call(self):
+        w = self.w
+        w._on_hold_clicked()
+        w._on_mute_clicked()
+        self.assertEqual(w._sent, [])
+
+        w._handle_event({"type": "CALL_ESTABLISHED", "class": "call",
+                         "id": "c1", "peeruri": "sip:101@h"})
+        w._on_hold_clicked()
+        self.assertTrue(w._held)
+        w._on_hold_clicked()
+        self.assertFalse(w._held)
+        w._on_mute_clicked()
+        self.assertTrue(w._muted)
+        w._on_mute_clicked()
+        self.assertFalse(w._muted)
+        self.assertEqual([c[0] for c in w._sent],
+                         ["hold", "resume", "mute", "mute"])
+
+    def test_transfer_flow_and_events(self):
+        w = self.w
+        w._handle_event({"type": "CALL_ESTABLISHED", "class": "call",
+                         "id": "c1", "peeruri": "sip:101@h"})
+        w._sent.clear()
+        w.transfer_entry.setText("102")
+        w._on_transfer_clicked()
+        self.assertIn(("transfer", "sip:102@127.0.0.1:5060"), w._sent)
+        self.assertIn("102", w.call_state.text())
+        self.assertEqual(w.call_state.property("state"), "transfer")
+
+        w._handle_event({"type": "TRANSFER_FAILED", "class": "call",
+                         "id": "c1", "peeruri": "sip:101@h",
+                         "param": "no route"})
+        self.assertEqual(w.call_state.property("state"), "active")
+        self.assertIn("101", w.call_state.text())
+
+        w._handle_event({"type": "TRANSFER", "class": "call",
+                         "id": "c2", "peeruri": "sip:101@h",
+                         "param": "sip:103@h"})
+        self.assertEqual(w.call_state.property("state"), "transfer")
+
+    def test_transfer_not_sent_without_active_call(self):
+        w = self.w
+        w.transfer_entry.setText("102")
+        w._on_transfer_clicked()
+        self.assertEqual(w._sent, [])
+
+    def test_call_closed_stops_recording_and_logs_history(self):
+        w = self.w
+        w._handle_event({"type": "CALL_OUTGOING", "class": "call",
+                         "id": "c1", "direction": "outgoing",
+                         "peeruri": "sip:101@127.0.0.1:5060"})
+        w._handle_event({"type": "CALL_ESTABLISHED", "class": "call",
+                         "id": "c1", "direction": "outgoing",
+                         "peeruri": "sip:101@127.0.0.1:5060"})
+        w._handle_event({"type": "CALL_CLOSED", "class": "call",
+                         "id": "c1", "direction": "outgoing",
+                         "peeruri": "sip:101@127.0.0.1:5060",
+                         "param": "Normal call clearing"})
+        self.assertEqual(w._phase, "idle")
+        self.assertTrue(w.call_state.isHidden())
+        self.assertFalse(w.hold_btn.isEnabled())
+        self.assertFalse(w.mute_btn.isEnabled())
+        self.assertEqual(self.rec.actions[-1], ("stop",))
+        rows = w.calllog.load()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["peer"], "101")
+        self.assertEqual(rows[0]["direction"], "outgoing")
+        self.assertEqual(rows[0]["status"], "outgoing")
+        self.assertTrue(rows[0]["recording"].endswith("rec.wav"))
+        # в таблице истории — полное время и полный статус, без сокращений
+        ts_item = w.hist_table.item(0, 0)
+        st_item = w.hist_table.item(0, 3)
+        self.assertEqual(ts_item.text(), rows[0]["timestamp"])
+        self.assertEqual(len(ts_item.text()), 19)
+        self.assertEqual(st_item.text(), "исходящий")
+
+    def test_incoming_call_accept_from_contact(self):
+        w = self.w
+        w._handle_event({"type": "CALL_INCOMING", "class": "call",
+                         "id": "c1", "peeruri": "sip:101@h"})
+        self.assertEqual(w._phase, "incoming")
+        self.assertEqual(w.call_state.property("state"), "incoming")
+        self.assertTrue(w.answer_btn.isEnabled())
+        w.cont_table.setRowCount(1)
+        from PyQt6.QtWidgets import QTableWidgetItem
+        w.cont_table.setItem(0, 0, QTableWidgetItem("Алиса"))
+        w.cont_table.setItem(0, 1, QTableWidgetItem("101"))
+        w._sent.clear()
+        w._on_contact_activated(0)
+        self.assertIn(("accept",), w._sent)
+
+    def test_registration_events_update_status(self):
+        w = self.w
+        w._status_manual = False
+        w._handle_event({"type": "REGISTER_OK", "class": "register",
+                         "param": "200 OK"})
+        self.assertEqual(w.status_combo.currentData(), "online")
+        self.assertTrue(w.account_status.text().startswith("зарегистрирован"))
+
+        w._handle_event({"type": "REGISTER_FAIL", "class": "register",
+                         "param": "403 Forbidden"})
+        self.assertEqual(w.status_combo.currentData(), "offline")
+        self.assertIn("403 Forbidden", w.account_status.text())
+
+        # ручной выбор статуса не перебивается автособытием REGISTER_OK
+        w._choose_status("offline")
+        w._handle_event({"type": "REGISTER_OK", "class": "register",
+                         "param": "200 OK"})
+        self.assertEqual(w.status_combo.currentData(), "offline")
+
+    # ---------- разбор listcalls ----------
+
+    def test_parse_calls_and_apply(self):
+        data = (
+            "\nUser-Agent: 01@127.0.0.1\n"
+            "--- Active calls (2) ---\n"
+            "> [line 1, id 34546d7dcaab1bd0]  0:00:12   ESTABLISHED          "
+            "sip:101@127.0.0.1:5060\n"
+            "  [line 2, id abcd12]  0:00:03   OUTGOING  (on hold)  "
+            "sip:102@127.0.0.1:5060\n"
+            "\n")
+        calls = appmod.MainWindow._parse_calls(data)
+        self.assertEqual([(c[0], c[2]) for c in calls],
+                         [("34546d7dcaab1bd0", "ESTABLISHED"),
+                          ("abcd12", "OUTGOING")])
+        w = self.w
+        w._handle_response({"ok": True, "data": data})
+        self.assertEqual(w._phase, "active")
+        self.assertEqual(len(w._calls), 2)
+        self.assertTrue(w.hold_btn.isEnabled())
+
+        w._handle_response({"ok": True, "data": "\n--- No active calls ---\n"})
+        self.assertEqual(w._calls, {})
+        self.assertEqual(w._phase, "idle")
+        self.assertFalse(w.hold_btn.isEnabled())
+
+
+if __name__ == "__main__":
+    unittest.main()

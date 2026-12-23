@@ -1,0 +1,103 @@
+"""Аудиоустройства и параметры audio_* в конфиге baresip."""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import conftest_path  # noqa: F401
+
+import audio_devices
+import baresip_config as bc
+
+SOURCES = """Source #62
+\tState: SUSPENDED
+\tName: alsa_output.usb.monitor
+\tDescription: Monitor of USB Audio
+\tMonitor of Sink: alsa_output.usb
+\tVolume: front-left: 65536 / 100%
+
+Source #63
+\tState: SUSPENDED
+\tName: alsa_input.usb.mic
+\tDescription: USB Microphone
+\tMonitor of Sink: n/a
+\tVolume: mono: 65536 / 100%
+"""
+
+SINKS = """Sink #61
+\tState: SUSPENDED
+\tName: alsa_output.usb.speakers
+\tDescription: USB Speakers
+\tVolume: front-left: 65536 / 100%
+
+Sink #62
+\tState: SUSPENDED
+\tName: alsa_output.hdmi
+\tDescription: HDMI Output
+\tVolume: front-left: 65536 / 100%
+"""
+
+
+class TestParsePactl(unittest.TestCase):
+    def test_sources_skip_monitors(self):
+        items = audio_devices.parse_pactl(SOURCES, "sources")
+        self.assertEqual(items, [("pulse,alsa_input.usb.mic",
+                                  "USB Microphone")])
+
+    def test_sinks_have_labels(self):
+        items = audio_devices.parse_pactl(SINKS, "sinks")
+        self.assertEqual(items, [
+            ("pulse,alsa_output.usb.speakers", "USB Speakers"),
+            ("pulse,alsa_output.hdmi", "HDMI Output"),
+        ])
+
+    def test_empty_output(self):
+        self.assertEqual(audio_devices.parse_pactl("", "sources"), [])
+
+
+class TestWriteConfigAudio(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+
+    def test_default_audio_alsa(self):
+        text = bc.write_config(self.tmp).read_text(encoding="utf-8")
+        self.assertIn("audio_source            alsa,default", text)
+        self.assertIn("audio_player            alsa,default", text)
+        self.assertIn("audio_alert             alsa,default", text)
+        self.assertNotIn("pulse.so", text)
+
+    def test_pulse_devices_enable_pulse_module(self):
+        text = bc.write_config(
+            self.tmp,
+            audio_source="pulse,alsa_input.usb.mic",
+            audio_player="pulse,alsa_output.usb.speakers",
+            audio_alert="pulse,alsa_output.usb.speakers",
+        ).read_text(encoding="utf-8")
+        self.assertIn("audio_source            pulse,alsa_input.usb.mic", text)
+        self.assertIn("audio_player            pulse,alsa_output.usb.speakers",
+                      text)
+        self.assertIn("audio_alert             pulse,alsa_output.usb.speakers",
+                      text)
+        self.assertIn("module                  pulse.so", text)
+
+    def test_alert_defaults_to_player(self):
+        text = bc.write_config(
+            self.tmp,
+            audio_player="pulse,alsa_output.hdmi",
+        ).read_text(encoding="utf-8")
+        self.assertIn("audio_alert             pulse,alsa_output.hdmi", text)
+
+    def test_invalid_values_fall_back(self):
+        text = bc.write_config(
+            self.tmp,
+            audio_source="bad",
+            audio_player="evil,device\nmodule x",
+        ).read_text(encoding="utf-8")
+        self.assertIn("audio_source            alsa,default", text)
+        self.assertIn("audio_player            alsa,default", text)
+        self.assertNotIn("module x", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
