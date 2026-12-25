@@ -1810,6 +1810,7 @@ class MainWindow(QMainWindow):
             self.recorder.stop()
         self._last_recording = None
         self._calls = {}
+        self.calllog.reset_active()
         self._incoming_peer = None
         self._pending_dtmf = ""
         self._held = False
@@ -2064,6 +2065,10 @@ class MainWindow(QMainWindow):
         # статус регистрации кэшируется уже переведённой строкой
         self.baresip._reg_cache_key = None
         self.baresip._reg_cache = None
+        if self.baresip.alive:
+            status = self.baresip.registration_status()
+            if status:
+                self.account_status.setText(status)
 
     def _sync_recorder_audio(self) -> None:
         if hasattr(self, "recorder"):

@@ -74,6 +74,12 @@ class TestCallLogDirections(unittest.TestCase):
         ])
         self.assertEqual(row["direction"], "outgoing")
 
+    def test_reset_active_clears_incomplete_calls(self):
+        self.log.on_event(self._ev("CALL_INCOMING", "z1"))
+        self.assertIn("z1", self.log._active)
+        self.log.reset_active()
+        self.assertEqual(self.log._active, {})
+
     def test_recording_recorded(self):
         row = self._run([
             self._ev("CALL_INCOMING", "e1"),

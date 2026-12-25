@@ -66,6 +66,10 @@ class CallLog:
                 w.writeheader()
             w.writerow(row)
 
+    def reset_active(self) -> None:
+        """Сбрасывает незавершённые звонки (например, при перезапуске baresip)."""
+        self._active.clear()
+
     def on_event(self, event: dict, recording: str | None = None) -> None:
         """Обновляет журнал по событию baresip."""
         etype = event.get("type", "")
