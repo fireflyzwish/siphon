@@ -188,6 +188,11 @@ class Settings:
             self.data["transport"] = "udp"
         if self.data.get("answermode") not in ("manual", "auto", "early"):
             self.data["answermode"] = "manual"
+        for key in ("audio_source", "audio_player", "audio_alert"):
+            value = str(self.data.get(key, "")).strip()
+            driver = value.split(",", 1)[0].strip() if "," in value else ""
+            if driver not in ("alsa", "pulse"):
+                self.data[key] = "alsa,default"
         if self.keyring_ok:
             # Пароль берём из Secret Service; старый open-text в файле
             # мигрируем и стираем при следующем сохранении.

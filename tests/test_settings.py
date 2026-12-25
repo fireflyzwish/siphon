@@ -132,12 +132,15 @@ class SettingsTestCase(unittest.TestCase):
         s = self._settings()
         s.path.parent.mkdir(parents=True, exist_ok=True)
         s.path.write_text(
-            "regint=abc\ntransport=bogus\nanswermode=bogus\n",
+            "regint=abc\ntransport=bogus\nanswermode=bogus\n"
+            "audio_source=evil,mic\naudio_player=bad\n",
             encoding="utf-8")
         s2 = self._settings()
         self.assertEqual(s2.data["regint"], "120")
         self.assertEqual(s2.data["transport"], "udp")
         self.assertEqual(s2.data["answermode"], "manual")
+        self.assertEqual(s2.data["audio_source"], "alsa,default")
+        self.assertEqual(s2.data["audio_player"], "alsa,default")
 
     def test_single_instance_lock(self):
         import os as _os

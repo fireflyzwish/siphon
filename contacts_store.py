@@ -49,7 +49,7 @@ def parse_contacts_response(data: str) -> dict[str, str]:
     """
     result: dict[str, str] = {}
     for line in ANSI.sub("", data or "").splitlines():
-        m = re.search(r"\b(Unknown|Online|Offline|Busy)\s+(.*?)\s*<sip:([^>]+)>", line)
+        m = re.search(r"\b(Unknown|Online|Offline|Busy)\s+(.*?)\s*<sips?:([^>]+)>", line)
         if m:
             result[f"sip:{m.group(3)}"] = STATUS_MAP[m.group(1)]
     return result
