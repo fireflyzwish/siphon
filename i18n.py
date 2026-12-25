@@ -235,6 +235,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "failed to start recording: {exc}": (
             "не удалось запустить запись: {exc}"
         ),
+        "recording failed": "ошибка запуска записи",
         "error sending {command}: {exc}": "ошибка отправки {command}: {exc}",
         "error: {data}": "ошибка: {data}",
         "baresip started, pid={pid}": "baresip запущен, pid={pid}",
@@ -491,6 +492,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "failed to start recording: {exc}": (
             "impossibile avviare la registrazione: {exc}"
         ),
+        "recording failed": "avvio registrazione non riuscito",
         "error sending {command}: {exc}": "errore invio {command}: {exc}",
         "error: {data}": "errore: {data}",
         "baresip started, pid={pid}": "baresip avviato, pid={pid}",

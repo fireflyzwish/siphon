@@ -243,6 +243,19 @@ class Recorder:
             self._notify(False, tr("failed to start recording: {exc}",
                                    exc=exc))
             return None
+        # Даём pw-record мгновение на инициализацию и проверяем, что он
+        # не завершился сразу с ошибкой (например, неверный target).
+        time.sleep(0.05)
+        if self._proc.poll() is not None:
+            self._proc = None
+            self._path = None
+            self._stop_loopbacks()
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            self._notify(False, tr("recording failed"))
+            return None
         self._path = path
         self._notify(True, tr("recording: {name}", name=path.name))
         return path

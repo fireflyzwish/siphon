@@ -227,7 +227,11 @@ class Settings:
                 self._account_key(), to_write.get("password", ""))
             if stored:
                 to_write["password"] = ""  # в файле пароль не храним
-                mapping = self._account_passwords()
+                current_key = self._account_key()
+                mapping = {
+                    k: v for k, v in self._account_passwords().items()
+                    if k != current_key
+                }
                 all_ok = True
                 for key, value in mapping.items():
                     if value and not credentials.save_password(key, value):
@@ -235,6 +239,10 @@ class Settings:
                 if all_ok:
                     to_write["account_passwords"] = ""
                     self.data["account_passwords"] = ""
+                else:
+                    encoded = self._save_account_passwords(mapping)
+                    to_write["account_passwords"] = encoded
+                    self.data["account_passwords"] = encoded
             # Если keyring внезапно недоступен, пароль остаётся в файле 0600,
             # чтобы не потерять его.
         else:

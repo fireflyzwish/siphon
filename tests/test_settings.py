@@ -192,6 +192,32 @@ class SettingsTestCase(unittest.TestCase):
         text = s.path.read_text(encoding="utf-8")
         self.assertIn("password=secret123", text)
 
+    def test_keyring_save_does_not_overwrite_new_password_with_old_fallback(self):
+        class Creds:
+            store = {}
+
+            @staticmethod
+            def available():
+                return True
+
+            @staticmethod
+            def load_password(k):
+                return Creds.store.get(k)
+
+            @staticmethod
+            def save_password(k, v):
+                Creds.store[k] = v
+                return True
+
+        appmod.credentials = Creds()
+        s = self._settings()
+        s.data.update({
+            "user": "01", "domain": "h", "password": "newpass",
+            "account_passwords": '{"01@h":"oldpass"}',
+        })
+        s.save()
+        self.assertEqual(Creds.store.get("01@h"), "newpass")
+
     def test_fallback_keeps_password_file_when_keyring_unavailable(self):
         """Без keyring пароль хранится в файле 0600 (совместимость)."""
         s = self._settings()
