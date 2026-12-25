@@ -256,6 +256,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "DND: off": "DND: выключен",
         "autostart: on": "автозапуск: включён",
         "autostart: off": "автозапуск: выключен",
+        "Siphon is already running": "Siphon уже запущен",
     },
     "en": {
         # English is the source language; only non-phrase keys needed.
@@ -515,6 +516,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "DND: off": "DND: disattivo",
         "autostart: on": "avvio automatico: attivo",
         "autostart: off": "avvio automatico: disattivo",
+        "Siphon is already running": "Siphon è già avviato",
     },
 }
 

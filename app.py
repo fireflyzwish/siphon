@@ -2487,6 +2487,31 @@ class MainWindow(QMainWindow):
         super().keyPressEvent(event)
 
 
+def acquire_single_instance() -> int | None:
+    """Берёт неблокирующую блокировку, чтобы не запускать два Siphon.
+
+    flock снимается ядром автоматически при завершении процесса,
+    поэтому «вечных» stale-lock файлов не бывает.
+    """
+    try:
+        import fcntl
+    except ImportError:
+        return -1  # не Linux — не мешаем запуску
+    lock_dir = real_home() / ".cache" / "siphone"
+    try:
+        lock_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd = os.open(lock_dir / "app.lock",
+                     os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        return -1
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
 def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
@@ -2495,25 +2520,44 @@ def main() -> int:
     theme.apply_theme(app)
     app.setWindowIcon(icons.app_icon())
 
-    win = MainWindow()
-    app.aboutToQuit.connect(win._cleanup)
+    lock_fd = acquire_single_instance()
+    if lock_fd is None:
+        i18n.set_language(i18n.detect_language())
+        box = QMessageBox(None)
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setWindowTitle(APP_NAME)
+        box.setText(tr("Siphon is already running"))
+        box.setStandardButtons(QMessageBox.StandardButton.Ok)
+        box.exec()
+        box.deleteLater()
+        return 0
 
-    def _on_signal(_signum, _frame) -> None:
-        QTimer.singleShot(0, win._quit)
+    try:
+        win = MainWindow()
+        app.aboutToQuit.connect(win._cleanup)
 
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        try:
-            signal.signal(sig, _on_signal)
-        except (ValueError, OSError):
-            pass
+        def _on_signal(_signum, _frame) -> None:
+            QTimer.singleShot(0, win._quit)
 
-    start_minimized = "/minimized" in sys.argv
-    if not start_minimized or not win.tray.available():
-        win.show()
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            try:
+                signal.signal(sig, _on_signal)
+            except (ValueError, OSError):
+                pass
 
-    if win.settings.data.get("user") and win.settings.data.get("domain"):
-        QTimer.singleShot(300, win._auto_connect)
-    return app.exec()
+        start_minimized = "/minimized" in sys.argv
+        if not start_minimized or not win.tray.available():
+            win.show()
+
+        if win.settings.data.get("user") and win.settings.data.get("domain"):
+            QTimer.singleShot(300, win._auto_connect)
+        return app.exec()
+    finally:
+        if lock_fd is not None and lock_fd >= 0:
+            try:
+                os.close(lock_fd)
+            except OSError:
+                pass
 
 
 if __name__ == "__main__":

@@ -55,16 +55,16 @@ class CallLog:
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         new = not self.path.exists() or self.path.stat().st_size == 0
         fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.chmod(self.path, 0o600)
+        except OSError:
+            pass
         with os.fdopen(fd, "a", encoding="utf-8", newline="") as fh:
             w = csv.DictWriter(fh, fieldnames=(
                 "timestamp", "direction", "peer", "status", "recording", "duration"))
             if new:
                 w.writeheader()
             w.writerow(row)
-        try:
-            os.chmod(self.path, 0o600)
-        except OSError:
-            pass
 
     def on_event(self, event: dict, recording: str | None = None) -> None:
         """Обновляет журнал по событию baresip."""

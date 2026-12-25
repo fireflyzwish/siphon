@@ -139,6 +139,21 @@ class SettingsTestCase(unittest.TestCase):
         self.assertEqual(s2.data["transport"], "udp")
         self.assertEqual(s2.data["answermode"], "manual")
 
+    def test_single_instance_lock(self):
+        import os as _os
+        fd = appmod.acquire_single_instance()
+        self.assertIsNotNone(fd)
+        try:
+            if fd >= 0:
+                self.assertIsNone(appmod.acquire_single_instance())
+        finally:
+            if fd >= 0:
+                _os.close(fd)
+        fd2 = appmod.acquire_single_instance()
+        self.assertIsNotNone(fd2)
+        if fd2 >= 0:
+            _os.close(fd2)
+
     def test_password_with_spaces_preserved(self):
         s = self._settings()
         s.data.update({"user": "01", "domain": "h",
