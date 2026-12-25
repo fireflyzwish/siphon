@@ -113,7 +113,9 @@ def write_config(run_dir: Path, ctrl_port: int = 4444,
         sounds.mkdir(parents=True, exist_ok=True)
         for src_file in SOUNDS_DIR.glob("*.wav"):
             dst = sounds / src_file.name
-            if not dst.exists() or dst.stat().st_size != src_file.stat().st_size:
+            if (not dst.exists()
+                    or dst.stat().st_size != src_file.stat().st_size
+                    or dst.stat().st_mtime_ns < src_file.stat().st_mtime_ns):
                 shutil.copy2(src_file, dst)
     else:
         sounds = Path("/usr/share/baresip")

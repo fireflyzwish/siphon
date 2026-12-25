@@ -1473,6 +1473,9 @@ class MainWindow(QMainWindow):
             contact.pop("status", None)
             self._forget_presence(number)
             self._forget_presence(new_num)
+        elif number != new_num:
+            self._forget_presence(number)
+            self._forget_presence(new_num)
         contact["name"] = name or new_num
         contact["number"] = new_num
         contact["presence"] = presence
@@ -1494,6 +1497,7 @@ class MainWindow(QMainWindow):
         items = [c for c in load_contacts() if c.get("number") != number]
         if not self._save_contacts_file(items):
             return
+        self._forget_presence(number)
         if self._selected_contact == number:
             self._selected_contact = None
         self._configure_baresip()
