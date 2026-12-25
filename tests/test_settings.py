@@ -142,6 +142,31 @@ class SettingsTestCase(unittest.TestCase):
         self.assertEqual(s2.data["audio_source"], "alsa,default")
         self.assertEqual(s2.data["audio_player"], "alsa,default")
 
+    def test_no_account_does_not_write_keyring_junk(self):
+        class Creds:
+            store = {}
+
+            @staticmethod
+            def available():
+                return True
+
+            @staticmethod
+            def load_password(k):
+                return Creds.store.get(k)
+
+            @staticmethod
+            def save_password(k, v):
+                Creds.store[k] = v
+                return True
+
+        appmod.credentials = Creds()
+        s = self._settings()
+        s.data["user"] = ""
+        s.data["domain"] = ""
+        s.data["password"] = "secret"
+        s.save()
+        self.assertEqual(Creds.store, {})
+
     def test_single_instance_lock(self):
         import os as _os
         fd = appmod.acquire_single_instance()

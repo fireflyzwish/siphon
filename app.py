@@ -193,7 +193,8 @@ class Settings:
             driver = value.split(",", 1)[0].strip() if "," in value else ""
             if driver not in ("alsa", "pulse"):
                 self.data[key] = "alsa,default"
-        if self.keyring_ok:
+        has_account = bool(self.data.get("user") and self.data.get("domain"))
+        if self.keyring_ok and has_account:
             # Пароль берём из Secret Service; старый open-text в файле
             # мигрируем и стираем при следующем сохранении.
             pwd = credentials.load_password(self._account_key())
@@ -229,7 +230,8 @@ class Settings:
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         to_write = dict(self.data)
-        if self.keyring_ok:
+        has_account = bool(self.data.get("user") and self.data.get("domain"))
+        if self.keyring_ok and has_account:
             stored = credentials.save_password(
                 self._account_key(), to_write.get("password", ""))
             if stored:
