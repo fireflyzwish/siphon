@@ -204,6 +204,15 @@ class TestCallFlow(unittest.TestCase):
                          "param": "sip:103@h"})
         self.assertEqual(w.call_state.property("state"), "transfer")
 
+    def test_transfer_panel_closes_when_call_ends(self):
+        w = self.w
+        w._handle_event({"type": "CALL_ESTABLISHED", "class": "call",
+                         "id": "c1", "peeruri": "sip:101@h"})
+        w._on_transfer_toggle()
+        self.assertFalse(w.transfer_box.isHidden())
+        w._set_call_phase("idle")
+        self.assertTrue(w.transfer_box.isHidden())
+
     def test_transfer_not_sent_without_active_call(self):
         w = self.w
         w.transfer_entry.setText("102")

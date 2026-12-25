@@ -211,7 +211,12 @@ class Recorder:
             return None
         stamp = time.strftime("%Y%m%d-%H%M%S")
         safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in label)[:40]
-        path = self.out_dir / f"{stamp}-{safe}.wav"
+        base = f"{stamp}-{safe}"
+        path = self.out_dir / f"{base}.wav"
+        n = 2
+        while path.exists():
+            path = self.out_dir / f"{base}-{n}.wav"
+            n += 1
 
         cmd = ["pw-record", "--target", target, "--format", "s16",
                "--rate", "16000", "--channels", "1", str(path)]

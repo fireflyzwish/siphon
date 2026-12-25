@@ -34,7 +34,7 @@ class CallLog:
         try:
             with self.path.open("r", encoding="utf-8", newline="") as fh:
                 return [r for r in csv.DictReader(fh) if r.get("peer")]
-        except (OSError, csv.Error):
+        except (OSError, csv.Error, UnicodeDecodeError):
             return []
 
     @staticmethod

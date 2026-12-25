@@ -1634,6 +1634,9 @@ class MainWindow(QMainWindow):
         if not active:
             self._held = False
             self._muted = False
+            box = getattr(self, "transfer_box", None)
+            if box is not None and not box.isHidden():
+                box.hide()
         if self._held:
             self.hold_btn.set_icon("play", c["amber"])
             self.hold_btn.set_accent("amber")

@@ -83,6 +83,13 @@ class TestCallLogDirections(unittest.TestCase):
         self.assertEqual(row["recording"], "/tmp/x.wav")
 
 
+class TestCorrupt(unittest.TestCase):
+    def test_invalid_utf8_does_not_crash(self):
+        path = Path(tempfile.mkdtemp()) / "calllog.csv"
+        path.write_bytes(b"\xff\xfe\x00\x00broken")
+        self.assertEqual(CallLog(path=path).load(), [])
+
+
 class TestDuration(unittest.TestCase):
     def test_zero_is_empty(self):
         self.assertEqual(CallLog.format_duration(0), "")
