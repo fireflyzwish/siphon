@@ -128,6 +128,17 @@ class SettingsTestCase(unittest.TestCase):
         s.path.write_text("# comment\nuser=7\n", encoding="utf-8")
         self.assertEqual(self._settings().data["user"], "7")
 
+    def test_invalid_values_normalized_on_load(self):
+        s = self._settings()
+        s.path.parent.mkdir(parents=True, exist_ok=True)
+        s.path.write_text(
+            "regint=abc\ntransport=bogus\nanswermode=bogus\n",
+            encoding="utf-8")
+        s2 = self._settings()
+        self.assertEqual(s2.data["regint"], "120")
+        self.assertEqual(s2.data["transport"], "udp")
+        self.assertEqual(s2.data["answermode"], "manual")
+
     def test_password_not_written_to_file(self):
         """С keyring пароль не должен попадать в файл."""
         class Creds:

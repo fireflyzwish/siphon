@@ -136,6 +136,15 @@ class Settings:
                 if k.strip() in self.data:
                     self.data[k.strip()] = v.strip()
         self.data["language"] = i18n.normalize(self.data.get("language"))
+        try:
+            self.data["regint"] = str(
+                max(0, int(str(self.data.get("regint", "120")).strip())))
+        except (TypeError, ValueError):
+            self.data["regint"] = "120"
+        if self.data.get("transport") not in ("udp", "tcp", "tls"):
+            self.data["transport"] = "udp"
+        if self.data.get("answermode") not in ("manual", "auto", "early"):
+            self.data["answermode"] = "manual"
         if self.keyring_ok:
             # Пароль берём из Secret Service; старый open-text в файле
             # мигрируем и стираем при следующем сохранении.
@@ -1101,6 +1110,14 @@ class MainWindow(QMainWindow):
         host = host.split(":", 1)[0]
         return f"{user}@{host}"
 
+    def _presence_key_from_uri(self, uri: str) -> str:
+        u = re.sub(r"^sips?:", "", uri or "", flags=re.IGNORECASE)
+        u = u.split(";", 1)[0].split("?", 1)[0]
+        if "@" in u:
+            user, _, host = u.partition("@")
+            u = f"{user}@{host.split(':', 1)[0]}"
+        return u
+
     def _refresh_contacts(self) -> bool:
         items = load_contacts()
         colors = {"online": self._c["green"],
@@ -1113,12 +1130,7 @@ class MainWindow(QMainWindow):
             key = self._contact_presence_key(num)
             st = None
             for uri, value in self._presence.items():
-                u = re.sub(r"^sips?:", "", uri, flags=re.IGNORECASE)
-                u = u.split(";", 1)[0].split("?", 1)[0]
-                if ":" in u.partition("@")[2]:
-                    user, _, host = u.partition("@")
-                    u = f"{user}@{host.split(':', 1)[0]}"
-                if u == key:
+                if self._presence_key_from_uri(uri) == key:
                     st = value
                     break
             if st is None:
@@ -1249,6 +1261,10 @@ class MainWindow(QMainWindow):
             if c.get("number") == number:
                 c["presence"] = (status == "online")
                 c["status"] = status
+        key = self._contact_presence_key(number)
+        for uri in list(self._presence):
+            if self._presence_key_from_uri(uri) == key:
+                self._presence.pop(uri, None)
         self._save_contacts_file(items)
         self._refresh_contacts()
         self._log(tr("contact status {number}: {status}",
@@ -1832,6 +1848,8 @@ class MainWindow(QMainWindow):
             self.settings.data["regint"] = str(max(0, regint))
         except (TypeError, ValueError):
             self.settings.data["regint"] = "120"
+        if "regint" in self.entries:
+            self.entries["regint"].setText(self.settings.data["regint"])
         new_lang = self.settings.data.get("language") or old_lang
         self.settings.save()
         self._remember_account()
