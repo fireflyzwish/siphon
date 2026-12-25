@@ -73,6 +73,16 @@ class TestWriteAccounts(unittest.TestCase):
 
 
 class TestWriteContacts(unittest.TestCase):
+    def test_full_sip_uri_contact_is_not_doubled(self):
+        tmp = Path(tempfile.mkdtemp())
+        p = bc.write_contacts(tmp, [{
+            "name": "Alice", "number": "sip:101@127.0.0.1",
+            "presence": True,
+        }], domain="127.0.0.1")
+        text = p.read_text(encoding="utf-8")
+        self.assertIn("<sip:101@127.0.0.1>;presence=p2p", text)
+        self.assertNotIn("sip:sip:", text)
+
     def test_malformed_number_sanitized(self):
         tmp = Path(tempfile.mkdtemp())
         p = bc.write_contacts(tmp, [{

@@ -218,11 +218,18 @@ def write_contacts(run_dir: Path, contacts: list[dict], domain: str = "",
         number = str(c.get("number", "")).strip()
         if not number:
             continue
-        aor = number if "@" in number else None
-        if aor is None:
+        scheme = "sip"
+        raw_number = str(c.get("number", "")).strip()
+        m = re.match(r"^(sips?):(.*)$", raw_number, flags=re.IGNORECASE)
+        if m:
+            scheme = m.group(1).lower()
+            aor = m.group(2)
+        else:
+            aor = raw_number
+        if "@" not in aor:
             if not domain:
                 continue
-            aor = f"{number}@{domain}"
+            aor = f"{aor}@{domain}"
         # Внутри <sip:...> не должно быть переводов строк, пробелов и
         # угловых скобок, иначе сломается весь файл contacts.
         aor = re.sub(r"[\s<>\"\\]", "", aor)
@@ -230,7 +237,7 @@ def write_contacts(run_dir: Path, contacts: list[dict], domain: str = "",
             continue
         name = _escape(c.get("name", "") or number)
         prm = ";presence=p2p" if (blf and c.get("presence")) else ""
-        lines.append(f'"{name}" <sip:{aor}>{prm}\n')
+        lines.append(f'"{name}" <{scheme}:{aor}>{prm}\n')
     path = run_dir / "contacts"
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
