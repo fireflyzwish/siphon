@@ -1,7 +1,9 @@
 """Трей: окно не должно исчезать бесследно, если иконки в панели нет."""
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PyQt6.QtWidgets import QApplication
 
@@ -61,6 +63,21 @@ class TestAvailable(unittest.TestCase):
                  lambda: None, lambda: None, lambda: None)
         if not traymod.QSystemTrayIcon.isSystemTrayAvailable():
             self.assertFalse(t.available())
+
+
+class TestAutostart(unittest.TestCase):
+    def test_autostart_uses_current_project_path(self):
+        tmp = Path(tempfile.mkdtemp())
+        with mock.patch.object(traymod, "real_home", return_value=tmp):
+            self.assertTrue(traymod.enable_autostart(True))
+            path = traymod.autostart_path()
+            text = path.read_text(encoding="utf-8")
+            self.assertIn(str(Path(traymod.__file__).resolve().parent / "run.sh"),
+                          text)
+            self.assertIn("/minimized", text)
+            self.assertTrue(traymod.is_autostart_enabled())
+            traymod.enable_autostart(False)
+            self.assertFalse(path.exists())
 
 
 class TestMinimizeSafety(unittest.TestCase):

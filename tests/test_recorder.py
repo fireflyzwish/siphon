@@ -75,6 +75,18 @@ class TestRecorderMixLoopbacks(unittest.TestCase):
         self.assertFalse(path.exists())
         self.assertTrue(any("запись пуста" in t for _, t in messages))
 
+    def test_dead_previous_process_cleaned_on_next_start(self):
+        rec = Recorder(out_dir=self.tmp)
+        old = self.tmp / "old.wav"
+        old.write_bytes(b"RIFF" + b"\0" * 40)
+        dead = _FakeProc()
+        dead.rc = -1
+        rec._proc = dead
+        rec._path = old
+        rec._run = lambda cmd, timeout=3.0: ""
+        rec.start("x")
+        self.assertFalse(old.exists())
+
     def test_nonempty_recording_returned_and_chmod(self):
         rec = Recorder(out_dir=self.tmp)
         path = self.tmp / "ok.wav"

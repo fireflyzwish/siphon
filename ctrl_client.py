@@ -68,8 +68,11 @@ class CtrlClient:
             except OSError:
                 pass
         if self._thread is not None:
-            self._thread.join(timeout=2.0)
-            self._thread = None
+            # create_connection может ждать до 3 с — даём потоку время
+            # завершиться, чтобы не оставлять старый поток живым.
+            self._thread.join(timeout=3.5)
+            if not self._thread.is_alive():
+                self._thread = None
 
     @property
     def connected(self) -> bool:

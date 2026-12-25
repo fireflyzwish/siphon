@@ -61,12 +61,10 @@ def enable_autostart(enable: bool) -> bool:
     path = autostart_path()
     if enable:
         path.parent.mkdir(parents=True, exist_ok=True)
-        src = desktop_entry_path()
-        if src.exists():
-            content = src.read_text(encoding="utf-8")
-        else:
-            content = _default_desktop_entry()
-        content = _with_minimized(content)
+        # Генерируем запись заново: путь к run.sh и иконке должен
+        # соответствовать текущему расположению проекта, а не старому
+        # siphon.desktop с зашитым путём.
+        content = _with_minimized(_default_desktop_entry())
         path.write_text(content, encoding="utf-8")
         return path.exists()
     if path.exists():

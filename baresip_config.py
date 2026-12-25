@@ -222,6 +222,7 @@ def write_contacts(run_dir: Path, contacts: list[dict], domain: str = "",
             if not domain:
                 continue
             aor = f"{number}@{domain}"
+        aor = aor.replace("\n", " ").replace("\r", " ").strip()
         name = _escape(c.get("name", "") or number)
         prm = ";presence=p2p" if (blf and c.get("presence")) else ""
         lines.append(f'"{name}" <sip:{aor}>{prm}\n')

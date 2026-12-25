@@ -157,6 +157,18 @@ class Recorder:
     def start(self, label: str = "call") -> Path | None:
         if self.active:
             return self._path
+        if self._proc is not None and self._proc.poll() is not None:
+            # процесс прошлой записи завершился сам (ошибка pw-record)
+            old = self._path
+            self._proc = None
+            self._path = None
+            self._stop_loopbacks()
+            if old and old.exists():
+                try:
+                    if old.stat().st_size <= 44:
+                        old.unlink()
+                except OSError:
+                    pass
         target = self._pick_target()
         if not target:
             self._stop_loopbacks()
