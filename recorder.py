@@ -163,6 +163,10 @@ class Recorder:
             self._stop_loopbacks()
             return None
         time.sleep(0.6)
+        if (not self._loopbacks
+                or any(p.poll() is not None for p in self._loopbacks)):
+            self._stop_loopbacks()
+            return None
         return "SiphonRecSink.monitor"
 
     def _pick_target(self) -> str | None:

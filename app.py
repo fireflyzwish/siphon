@@ -1046,12 +1046,14 @@ class MainWindow(QMainWindow):
         box.setIcon(QMessageBox.Icon.Question)
         box.setWindowTitle(title)
         box.setText(text)
-        box.setStandardButtons(
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
-        box.setDefaultButton(QMessageBox.StandardButton.No)
-        result = box.exec()
+        yes = box.addButton(tr("Yes"), QMessageBox.ButtonRole.YesRole)
+        no = box.addButton(tr("No"), QMessageBox.ButtonRole.NoRole)
+        box.setDefaultButton(no)
+        box.setEscapeButton(no)
+        box.exec()
+        clicked = box.clickedButton()
         box.deleteLater()
-        return result == QMessageBox.StandardButton.Yes
+        return clicked is yes
 
     def _on_delete_account_clicked(self, *_args) -> None:
         user = (self.settings.data.get("user") or "").strip()
