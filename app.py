@@ -1232,6 +1232,12 @@ class MainWindow(QMainWindow):
             u = f"{user}@{host.split(':', 1)[0]}"
         return u
 
+    def _forget_presence(self, number: str) -> None:
+        key = self._contact_presence_key(number)
+        for uri in list(self._presence):
+            if self._presence_key_from_uri(uri) == key:
+                self._presence.pop(uri, None)
+
     def _refresh_contacts(self) -> bool:
         items = load_contacts()
         colors = {"online": self._c["green"],
@@ -1375,10 +1381,7 @@ class MainWindow(QMainWindow):
             if c.get("number") == number:
                 c["presence"] = (status == "online")
                 c["status"] = status
-        key = self._contact_presence_key(number)
-        for uri in list(self._presence):
-            if self._presence_key_from_uri(uri) == key:
-                self._presence.pop(uri, None)
+        self._forget_presence(number)
         self._save_contacts_file(items)
         self._configure_baresip()
         self._refresh_contacts()
@@ -1431,6 +1434,7 @@ class MainWindow(QMainWindow):
         if existing is not None:
             if bool(existing.get("presence", True)) != bool(presence):
                 existing.pop("status", None)
+                self._forget_presence(num)
             existing["name"] = name or num
             existing["presence"] = presence
         else:
@@ -1467,6 +1471,8 @@ class MainWindow(QMainWindow):
                  if c is contact or c.get("number") != new_num]
         if bool(contact.get("presence", True)) != bool(presence):
             contact.pop("status", None)
+            self._forget_presence(number)
+            self._forget_presence(new_num)
         contact["name"] = name or new_num
         contact["number"] = new_num
         contact["presence"] = presence
