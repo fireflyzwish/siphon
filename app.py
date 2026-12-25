@@ -120,7 +120,11 @@ class Settings:
 
     def load(self) -> None:
         if self.path.exists():
-            for line in self.path.read_text(encoding="utf-8").splitlines():
+            try:
+                text = self.path.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                text = ""
+            for line in text.splitlines():
                 if "=" not in line or line.startswith("#"):
                     continue
                 k, _, v = line.partition("=")
@@ -143,9 +147,12 @@ class Settings:
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         to_write = dict(self.data)
         if self.keyring_ok:
-            credentials.save_password(self._account_key(),
-                                      to_write.get("password", ""))
-            to_write["password"] = ""  # в файле пароль не храним
+            stored = credentials.save_password(
+                self._account_key(), to_write.get("password", ""))
+            if stored:
+                to_write["password"] = ""  # в файле пароль не храним
+            # Если keyring внезапно недоступен, пароль остаётся в файле 0600,
+            # чтобы не потерять его.
         fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write("# Siphon settings\n")
@@ -165,6 +172,8 @@ class Baresip:
         self.ctrl_port = ctrl_port
         self.proc: subprocess.Popen | None = None
         self.log_path = run_dir / "baresip.log"
+        self._reg_cache_key: tuple[int, int] | None = None
+        self._reg_cache: str | None = None
 
     def configure(self, settings: Settings, blf: bool = True) -> None:
         write_config(
@@ -190,21 +199,54 @@ class Baresip:
                        settings.data.get("domain", ""), blf=blf)
 
     def _kill_stale(self) -> None:
-        """Убивает осиротевшие baresip от прошлых запусков приложения."""
-        pattern = "baresip -f " + re.escape(str(self.run_dir))
+        """Убивает осиротевшие baresip от прошлых запусков приложения.
+
+        Смотрим /proc/<pid>/cmdline и ищем именно процесс baresip с
+        `-f <наш run_dir>`: pgrep -f по подстроке мог задеть чужой
+        процесс или второй экземпляр приложения.
+        """
+        own = self.proc.pid if self.proc is not None and self.proc.poll() is None else None
+        target = str(self.run_dir.resolve())
+        pids: list[int] = []
+        proc_root = Path("/proc")
         try:
-            found = subprocess.run(["pgrep", "-f", pattern],
-                                   capture_output=True, text=True, timeout=5)
-        except (OSError, subprocess.TimeoutExpired):
-            return
-        own = ""
-        if self.proc is not None and self.proc.poll() is None:
-            own = str(self.proc.pid)
-        pids = [p for p in found.stdout.split() if p.isdigit() and p != own]
+            entries = list(proc_root.iterdir())
+        except OSError:
+            entries = []
+        for entry in entries:
+            if not entry.name.isdigit():
+                continue
+            pid = int(entry.name)
+            if pid == os.getpid() or pid == own:
+                continue
+            try:
+                raw = (entry / "cmdline").read_bytes()
+            except OSError:
+                continue
+            args = [a.decode("utf-8", "replace")
+                    for a in raw.split(b"\0") if a]
+            if not args or Path(args[0]).name != "baresip":
+                continue
+            fdir = None
+            for i, arg in enumerate(args):
+                if arg == "-f" and i + 1 < len(args):
+                    fdir = args[i + 1]
+                    break
+                if arg.startswith("-f") and len(arg) > 2:
+                    fdir = arg[2:]
+                    break
+            if not fdir:
+                continue
+            try:
+                same = Path(fdir).resolve() == Path(target)
+            except OSError:
+                same = False
+            if same:
+                pids.append(pid)
         for pid in pids:
             try:
-                os.kill(int(pid), signal.SIGTERM)
-            except (OSError, ValueError):
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
                 pass
         deadline = time.time() + 3.0
         alive = [p for p in pids if Path(f"/proc/{p}").exists()]
@@ -213,8 +255,8 @@ class Baresip:
             alive = [p for p in alive if Path(f"/proc/{p}").exists()]
         for pid in alive:
             try:
-                os.kill(int(pid), signal.SIGKILL)
-            except (OSError, ValueError):
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
                 pass
         for _ in range(15):
             try:
@@ -229,6 +271,8 @@ class Baresip:
         if self.proc and self.proc.poll() is None:
             return
         self._kill_stale()
+        self._reg_cache_key = None
+        self._reg_cache = None
         clean_runtime_state(self.run_dir)
         self.run_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.log_path.unlink(missing_ok=True)
@@ -246,29 +290,48 @@ class Baresip:
 
     def registration_status(self) -> str | None:
         """Читает последнюю строку статуса регистрации из лога baresip."""
-        if not self.log_path.exists():
+        try:
+            st = self.log_path.stat()
+            key = (st.st_mtime_ns, st.st_size)
+            if key == self._reg_cache_key:
+                return self._reg_cache
+            with self.log_path.open("rb") as fh:
+                size = st.st_size
+                fh.seek(max(0, size - 65536))
+                text = fh.read().decode("utf-8", errors="replace")
+        except OSError:
             return None
-        text = self.log_path.read_text(encoding="utf-8", errors="replace")
+        result = None
         for line in reversed(text.splitlines()):
             m = re.search(r"\{(\d+/(?:UDP|TCP|TLS)/v[46])\}\s+(\d{3})\s+([A-Za-z ]+)", line)
             if m:
                 code = int(m.group(2))
                 reason = m.group(3).strip()
                 if 200 <= code < 300:
-                    return tr("registered ({mode}, {code} {reason})",
-                              mode=m.group(1), code=code, reason=reason)
-                return tr("registration error: {code} {reason}",
-                          code=code, reason=reason)
-        return None
+                    result = tr("registered ({mode}, {code} {reason})",
+                                mode=m.group(1), code=code, reason=reason)
+                else:
+                    result = tr("registration error: {code} {reason}",
+                                code=code, reason=reason)
+                break
+        self._reg_cache_key = key
+        self._reg_cache = result
+        return result
 
     def stop(self) -> None:
         if self.proc and self.proc.poll() is None:
             self.proc.terminate()
             try:
-                self.proc.wait(timeout=4)
+                self.proc.wait(timeout=3)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+                try:
+                    self.proc.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    pass
         self.proc = None
+        self._reg_cache_key = None
+        self._reg_cache = None
 
     @property
     def alive(self) -> bool:
@@ -885,8 +948,9 @@ class MainWindow(QMainWindow):
                 f"{user}@{self.settings.data['domain']}")
         except Exception:
             pwd = None
-        if pwd:
-            self.settings.data["password"] = pwd
+        # Не оставляем пароль предыдущего аккаунта: если для нового
+        # аккаунта пароля в хранилище нет, поле должно быть пустым.
+        self.settings.data["password"] = pwd or ""
         self.settings.save()
         self._log(tr("account: {name} ({user})", name=entry[1], user=user))
         for k, e in getattr(self, "entries", {}).items():
@@ -946,6 +1010,18 @@ class MainWindow(QMainWindow):
             self._refresh_account_combo()
         return True
 
+    def _confirm(self, title: str, text: str) -> bool:
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setWindowTitle(title)
+        box.setText(text)
+        box.setStandardButtons(
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        box.setDefaultButton(QMessageBox.StandardButton.No)
+        result = box.exec()
+        box.deleteLater()
+        return result == QMessageBox.StandardButton.Yes
+
     def _on_delete_account_clicked(self, *_args) -> None:
         user = (self.settings.data.get("user") or "").strip()
         if not user:
@@ -954,14 +1030,8 @@ class MainWindow(QMainWindow):
         if user not in [u for u, _ in self._accounts()]:
             self.account_status.setText(tr("already not in list"))
             return
-        ans = QMessageBox.question(
-            self,
-            tr("Delete account"),
-            tr("Delete account {user}?", user=user),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if ans == QMessageBox.StandardButton.Yes:
+        if self._confirm(tr("Delete account"),
+                         tr("Delete account {user}?", user=user)):
             self._delete_account(user)
             self._log(tr("account removed from list: {user}", user=user))
             self.account_status.setText(tr("account removed"))
@@ -1101,6 +1171,7 @@ class MainWindow(QMainWindow):
         menu.addAction(tr("Edit…"), lambda: self._edit_contact(num))
         menu.addAction(tr("Delete"), lambda: self._delete_contact(num))
         menu.exec(table.viewport().mapToGlobal(pos))
+        menu.deleteLater()
 
     def _call_contact(self, num: str) -> None:
         self.tabs.setCurrentIndex(0)
@@ -1128,9 +1199,12 @@ class MainWindow(QMainWindow):
 
     def _on_contact_add(self, *_args) -> None:
         dlg = ContactDialog(self, title=tr("New contact"))
-        if not dlg.exec():
+        ok = dlg.exec()
+        values = dlg.values()
+        dlg.deleteLater()
+        if not ok:
             return
-        name, num, presence = dlg.values()
+        name, num, presence = values
         if not num:
             return
         items = load_contacts()
@@ -1158,9 +1232,12 @@ class MainWindow(QMainWindow):
             number=number,
             presence=bool(contact.get("presence", True)),
         )
-        if not dlg.exec():
+        ok = dlg.exec()
+        values = dlg.values()
+        dlg.deleteLater()
+        if not ok:
             return
-        name, new_num, presence = dlg.values()
+        name, new_num, presence = values
         if not new_num:
             return
         # Убираем возможный дубликат с новым номером (кроме редактируемого)
@@ -1195,13 +1272,8 @@ class MainWindow(QMainWindow):
         num = getattr(self, "_selected_contact", None)
         if not num:
             return
-        ans = QMessageBox.question(
-            self, tr("Delete contact"),
-            tr("Delete contact {num}?", num=num),
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if ans == QMessageBox.StandardButton.Yes:
+        if self._confirm(tr("Delete contact"),
+                         tr("Delete contact {num}?", num=num)):
             self._delete_contact(num)
 
     # ---------- история звонков ----------
@@ -1324,7 +1396,14 @@ class MainWindow(QMainWindow):
         win.activateWindow()
 
     def _show_about(self) -> None:
-        QMessageBox.about(self, tr("About Siphon"), tr("about_html"))
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setWindowTitle(tr("About Siphon"))
+        box.setTextFormat(Qt.TextFormat.RichText)
+        box.setText(tr("about_html"))
+        box.setStandardButtons(QMessageBox.StandardButton.Ok)
+        box.exec()
+        box.deleteLater()
 
     def _fill_audio_combo(self, combo: QComboBox,
                           devices: list[tuple[str, str]],
@@ -1393,6 +1472,7 @@ class MainWindow(QMainWindow):
         menu = self._build_main_menu()
         menu.exec(self.menu_btn.mapToGlobal(
             QPoint(0, self.menu_btn.height() + 4)))
+        menu.deleteLater()
 
     def _open_settings_section(self, idx: int) -> None:
         self._show_account_window()
@@ -1413,7 +1493,9 @@ class MainWindow(QMainWindow):
                     / "eventlog.txt")
         try:
             log_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            with log_path.open("a", encoding="utf-8") as fh:
+            fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND,
+                          0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as fh:
                 fh.write(line + "\n")
         except OSError:
             pass
@@ -1451,9 +1533,10 @@ class MainWindow(QMainWindow):
                 tr("Mute microphone (during a call)"))
 
     def _set_call_phase(self, phase: str) -> None:
+        changed = phase != getattr(self, "_phase", "idle")
         self._phase = phase
         self._update_call_controls()
-        if hasattr(self, "tray"):
+        if changed and hasattr(self, "tray"):
             self.tray.set_call_state(
                 phase == "active",
                 incoming=(phase == "incoming"),
@@ -1598,6 +1681,11 @@ class MainWindow(QMainWindow):
         if hasattr(self, "language_combo"):
             self.settings.data["language"] = str(
                 self.language_combo.currentData() or old_lang)
+        try:
+            regint = int(str(self.settings.data.get("regint", "120")).strip())
+            self.settings.data["regint"] = str(max(0, regint))
+        except (TypeError, ValueError):
+            self.settings.data["regint"] = "120"
         new_lang = self.settings.data.get("language") or old_lang
         self.settings.save()
         self._remember_account()
@@ -1620,11 +1708,16 @@ class MainWindow(QMainWindow):
             return
         old_tab = self.tabs.currentIndex() if hasattr(self, "tabs") else 0
         old_win = getattr(self, "_account_win", None)
+        old_central = self.centralWidget()
         self._c = theme.colors()
         self._build_ui()
+        if old_central is not None:
+            old_central.hide()
+            old_central.deleteLater()
         if old_win is not None:
             old_win.hide()
             old_win.deleteLater()
+        self._contact_cache = []  # новая таблица контактов пустая
         self.autorec_check.blockSignals(True)
         self.autorec_check.setChecked(self._auto_record)
         self.autorec_check.blockSignals(False)
@@ -1652,12 +1745,15 @@ class MainWindow(QMainWindow):
                 incoming=(self._phase == "incoming"),
                 dnd=self._dnd,
             )
+        # статус регистрации кэшируется уже переведённой строкой
+        self.baresip._reg_cache_key = None
+        self.baresip._reg_cache = None
 
     def _do_restart(self) -> None:
         self.client.stop()
         self.baresip.stop()
-        self.baresip.configure(self.settings, blf=self._blf_enabled)
         try:
+            self.baresip.configure(self.settings, blf=self._blf_enabled)
             self.baresip.start()
         except OSError as exc:
             self.connect_btn.setEnabled(True)
@@ -1750,7 +1846,8 @@ class MainWindow(QMainWindow):
             self._incoming_peer = msg.get("peeruri")
             self._last_recording = None
         elif etype == "CALL_CLOSED":
-            if self.recorder.active:
+            if self.recorder.active or getattr(
+                    self.recorder, "current_path", None):
                 p = self.recorder.stop()
                 self._last_recording = str(p) if p else None
             recording = self._last_recording
@@ -1789,6 +1886,7 @@ class MainWindow(QMainWindow):
                 self._muted = False
             self._set_call_phase(phase)
             if phase == "idle":
+                self._pending_dtmf = ""
                 self._show_call_state("", "")
             else:
                 call = next(iter(self._calls.values()))
@@ -1817,8 +1915,11 @@ class MainWindow(QMainWindow):
                 tr("registration error: {param}", param=param))
             self._log(tr("registration error: {param}", param=param))
 
-        if etype.startswith("CALL_") or etype in ("TRANSFER",
-                                                  "TRANSFER_FAILED"):
+        if etype in (
+            "CALL_INCOMING", "CALL_OUTGOING", "CALL_RINGING",
+            "CALL_PROGRESS", "CALL_ESTABLISHED", "CALL_ANSWERED",
+            "CALL_CLOSED", "TRANSFER", "TRANSFER_FAILED",
+        ):
             self._refresh_calls()
         return False
 
@@ -1837,6 +1938,14 @@ class MainWindow(QMainWindow):
             tr("Stop recording") if active else tr("Record call"))
         if hasattr(self, "tray"):
             self.tray.set_tooltip(f"{APP_NAME} — {text}")
+            if not active:
+                # возвращаем в трей актуальный статус звонка вместо
+                # сообщения о сохранении записи
+                self.tray.set_call_state(
+                    self._phase == "active",
+                    incoming=(self._phase == "incoming"),
+                    dnd=self._dnd,
+                )
         self._log(text)
         return False
 
@@ -1950,6 +2059,7 @@ class MainWindow(QMainWindow):
         def on_finished(_result: int) -> None:
             clicked = box.clickedButton()
             self._close_dialog = None
+            box.deleteLater()
             if clicked is btn_tray:
                 self.settings.data["close_action"] = "tray"
                 self.settings.save()
@@ -2093,6 +2203,17 @@ def main() -> int:
     app.setWindowIcon(icons.app_icon())
 
     win = MainWindow()
+    app.aboutToQuit.connect(win._cleanup)
+
+    def _on_signal(_signum, _frame) -> None:
+        QTimer.singleShot(0, win._quit)
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(sig, _on_signal)
+        except (ValueError, OSError):
+            pass
+
     start_minimized = "/minimized" in sys.argv
     if not start_minimized or not win.tray.available():
         win.show()

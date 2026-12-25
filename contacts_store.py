@@ -18,7 +18,7 @@ def load_contacts(path: Path = CONTACTS_PATH) -> list[dict]:
         return []
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else []
+        return [c for c in data if isinstance(c, dict)] if isinstance(data, list) else []
     except (OSError, ValueError):
         return []
 

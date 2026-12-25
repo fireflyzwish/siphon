@@ -59,6 +59,10 @@ class CallLog:
             if new:
                 w.writeheader()
             w.writerow(row)
+        try:
+            self.path.chmod(0o600)
+        except OSError:
+            pass
 
     def on_event(self, event: dict, recording: str | None = None) -> None:
         """Обновляет журнал по событию baresip."""

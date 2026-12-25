@@ -167,6 +167,24 @@ class TestAccountList(unittest.TestCase):
         self.w._refresh_account_combo()
         self.assertEqual(self.w._accounts(), [])
 
+    def test_switch_account_does_not_keep_old_password(self):
+        """Пароль старого аккаунта не должен оставаться у нового."""
+        self.w.settings.data["accounts"] = "01|А;02|Б"
+        self.w.settings.data["active_account"] = "01"
+        self.w.settings.data["user"] = "01"
+        self.w.settings.data["password"] = "secret01"
+        orig_load = appmod.credentials.load_password
+        orig_avail = appmod.credentials.available
+        appmod.credentials.load_password = lambda _key: None
+        appmod.credentials.available = lambda: False
+        try:
+            self.w._switch_account("02")
+        finally:
+            appmod.credentials.load_password = orig_load
+            appmod.credentials.available = orig_avail
+        self.assertEqual(self.w.settings.data["user"], "02")
+        self.assertEqual(self.w.settings.data["password"], "")
+
     def test_delete_button_exists(self):
         self.assertTrue(hasattr(self.w, "del_account_btn"))
         self.assertIsInstance(self.w.del_account_btn, QPushButton)

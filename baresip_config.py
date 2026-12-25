@@ -30,8 +30,7 @@ audio_path              {audio_path}
 audio_player            {audio_player}
 audio_source            {audio_source}
 audio_alert             {audio_alert}
-ring_aufile             ringtone.wav
-ausrc_format            s16
+{ring_aufile}ausrc_format            s16
 auplay_format           s16
 audio_buffer            20-160
 
@@ -117,6 +116,9 @@ def write_config(run_dir: Path, ctrl_port: int = 4444,
                 shutil.copy2(src_file, dst)
     else:
         sounds = Path("/usr/share/baresip")
+    ring_line = ""
+    if (sounds / "ringtone.wav").exists():
+        ring_line = "ring_aufile             ringtone.wav\n"
     cfg = CONFIG_BASE.format(
         module_path=MODULE_PATH,
         ctrl_listen=f"127.0.0.1:{ctrl_port}",
@@ -125,6 +127,7 @@ def write_config(run_dir: Path, ctrl_port: int = 4444,
         audio_player=play,
         audio_alert=alert,
         audio_path=sounds,
+        ring_aufile=ring_line,
         pulse_module=pulse,
     )
     path = run_dir / "config"
@@ -162,9 +165,10 @@ def write_accounts(run_dir: Path, accounts: list[dict]) -> Path:
             continue
 
         uri_params = []
-        transport = a.get("transport")
-        if transport:
-            uri_params.append(f"transport={transport}")
+        transport = a.get("transport") or "udp"
+        if transport not in ("udp", "tcp", "tls"):
+            transport = "udp"
+        uri_params.append(f"transport={transport}")
         uri = f"sip:{user}@{domain}"
         if uri_params:
             uri += ";" + ";".join(uri_params)
@@ -176,11 +180,17 @@ def write_accounts(run_dir: Path, accounts: list[dict]) -> Path:
         if a.get("password"):
             addr.append(f"auth_pass={_escape(a['password'])}")
         if a.get("regint"):
-            addr.append(f"regint={int(a['regint'])}")
+            try:
+                regint = int(a["regint"])
+            except (TypeError, ValueError):
+                regint = 120
+            addr.append(f"regint={regint}")
         if a.get("outbound"):
             addr.append(f'outbound="{_escape(a["outbound"])}"')
-        if a.get("answermode"):
-            addr.append(f"answermode={a['answermode']}")
+        answermode = a.get("answermode")
+        if answermode not in ("manual", "auto", "early"):
+            answermode = "manual"
+        addr.append(f"answermode={answermode}")
 
         line = f"<{uri}>"
         if addr:

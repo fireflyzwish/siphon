@@ -105,6 +105,38 @@ class TestMainWindow(unittest.TestCase):
         idx = w.audio_source_combo.findData(saved)
         self.assertGreaterEqual(idx, 0)
 
+    def test_language_rebuild_no_widget_leak(self):
+        """Смена языка пересобирает UI без утечки виджетов и с контактами."""
+        from unittest import mock
+        from PyQt6.QtCore import QCoreApplication, QEvent
+        import i18n
+        w = self.win
+        old_lang = i18n.get_language()
+
+        def settle():
+            for _ in range(3):
+                QApplication.processEvents()
+            QCoreApplication.sendPostedEvents(
+                None, QEvent.Type.DeferredDelete.value)
+            QApplication.processEvents()
+
+        settle()
+        base = len(QApplication.allWidgets())
+        contacts = [{"name": "Alice", "number": "101", "presence": True}]
+        try:
+            with mock.patch.object(appmod, "load_contacts",
+                                   return_value=contacts):
+                i18n.set_language("en")
+                w._rebuild_for_language()
+                settle()
+                self.assertEqual(w.tabs.tabText(0), "Calls")
+                self.assertEqual(w.cont_table.rowCount(), 1)
+                self.assertEqual(len(QApplication.allWidgets()), base)
+        finally:
+            i18n.set_language(old_lang)
+            w._rebuild_for_language()
+            settle()
+
     def test_audio_combo_preserves_unknown_device(self):
         w = self.win
         combo = w.audio_player_combo

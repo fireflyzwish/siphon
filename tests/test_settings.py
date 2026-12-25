@@ -130,6 +130,7 @@ class SettingsTestCase(unittest.TestCase):
             @staticmethod
             def save_password(k, v):
                 Creds.store[k] = v
+                return True
 
         appmod.credentials = Creds()
         s = self._settings()
@@ -141,6 +142,30 @@ class SettingsTestCase(unittest.TestCase):
         self.assertNotIn("secret123", text,
                          "пароль утёк в открытый файл")
         self.assertEqual(Creds.store.get("01@h"), "secret123")
+
+    def test_keyring_save_failure_keeps_password_in_file(self):
+        """Если keyring сломался при сохранении, пароль не теряется."""
+        class Creds:
+            @staticmethod
+            def available():
+                return True
+
+            @staticmethod
+            def load_password(_k):
+                return None
+
+            @staticmethod
+            def save_password(_k, _v):
+                return False
+
+        appmod.credentials = Creds()
+        s = self._settings()
+        s.data["user"] = "01"
+        s.data["domain"] = "h"
+        s.data["password"] = "secret123"
+        s.save()
+        text = s.path.read_text(encoding="utf-8")
+        self.assertIn("password=secret123", text)
 
     def test_fallback_keeps_password_file_when_keyring_unavailable(self):
         """Без keyring пароль хранится в файле 0600 (совместимость)."""

@@ -88,6 +88,14 @@ class TestWriteConfigAudio(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn("audio_alert             pulse,alsa_output.hdmi", text)
 
+    def test_invalid_regint_does_not_crash(self):
+        p = bc.write_accounts(self.tmp, [{
+            "display_name": "A", "user": "100", "domain": "h",
+            "password": "p", "regint": "abc",
+        }])
+        text = p.read_text(encoding="utf-8")
+        self.assertIn("regint=120", text)
+
     def test_invalid_values_fall_back(self):
         text = bc.write_config(
             self.tmp,
