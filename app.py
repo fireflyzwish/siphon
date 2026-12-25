@@ -102,6 +102,8 @@ class Settings:
             "user": "",
             "password": "",
             "display_name": "",
+            "accounts": "",
+            "active_account": "",
             "regint": "120",
             "outbound": "",
             "transport": "udp",
@@ -1003,8 +1005,14 @@ class MainWindow(QMainWindow):
         self._save_accounts([(user, disp)])
 
     def _save_accounts(self, items: list[tuple[str, str]]) -> None:
+        safe_items = []
+        for u, d in items:
+            u = (u or "").replace(";", "").replace("|", "").strip()
+            d = (d or "").replace(";", " ").replace("|", "/").strip()
+            if u:
+                safe_items.append((u, d or u))
         self.settings.data["accounts"] = ";".join(
-            f"{u}|{d}" for u, d in items)
+            f"{u}|{d}" for u, d in safe_items)
         self.settings.save()
 
     def _remember_account(self) -> None:
@@ -1035,8 +1043,19 @@ class MainWindow(QMainWindow):
                 self._switch_account(remaining[0])
                 return True
             self.settings.data["active_account"] = ""
+            self.settings.data["user"] = ""
+            self.settings.data["display_name"] = ""
+            self.settings.data["password"] = ""
             self.settings.save()
+            if self.baresip.alive or self.client.connected:
+                self.client.stop()
+                self.baresip.stop()
+                self._status_manual = False
+                self._set_status(tr("Offline"), online=False)
             self._refresh_account_combo()
+            for k, e in getattr(self, "entries", {}).items():
+                if k in ("user", "display_name", "password"):
+                    e.setText(self.settings.data.get(k, ""))
         else:
             self._refresh_account_combo()
         return True

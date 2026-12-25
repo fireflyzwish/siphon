@@ -50,6 +50,18 @@ class SettingsTestCase(unittest.TestCase):
         self.assertEqual(s.data["language"], "ru")
         self.assertEqual(s.data["auto_record"], "true")
         self.assertEqual(s.data["blf"], "true")
+        self.assertEqual(s.data["accounts"], "")
+        self.assertEqual(s.data["active_account"], "")
+
+    def test_accounts_and_active_persist(self):
+        """Список аккаунтов и активный аккаунт переживают перезапуск."""
+        s = self._settings()
+        s.data["accounts"] = "01|A;02|B"
+        s.data["active_account"] = "02"
+        s.save()
+        s2 = self._settings()
+        self.assertEqual(s2.data["accounts"], "01|A;02|B")
+        self.assertEqual(s2.data["active_account"], "02")
 
     def test_language_roundtrip(self):
         s = self._settings()

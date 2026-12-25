@@ -110,9 +110,16 @@ class TestAccountList(unittest.TestCase):
     def test_delete_last_clears_active(self):
         self.w.settings.data["accounts"] = "01|А"
         self.w.settings.data["active_account"] = "01"
+        self.w.settings.data["user"] = "01"
+        self.w.settings.data["display_name"] = "А"
         self.assertTrue(self.w._delete_account("01"))
         self.assertEqual(self.w._accounts(), [])
         self.assertEqual(self.w.settings.data["active_account"], "")
+        self.assertEqual(self.w.settings.data["user"], "")
+        # после «перезапуска» аккаунт не должен воскреснуть из user
+        self.w._accounts_seeded = False
+        self.w._refresh_account_combo()
+        self.assertEqual(self.w._accounts(), [])
 
     def test_delete_unknown_is_noop(self):
         self.w.settings.data["accounts"] = "01|А"
