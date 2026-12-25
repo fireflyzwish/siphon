@@ -243,6 +243,39 @@ class SettingsTestCase(unittest.TestCase):
         text = s.path.read_text(encoding="utf-8")
         self.assertIn("password=secret123", text)
 
+    def test_keyring_migration_removes_plaintext_from_file(self):
+        class Creds:
+            store = {}
+
+            @staticmethod
+            def available():
+                return True
+
+            @staticmethod
+            def load_password(k):
+                return Creds.store.get(k)
+
+            @staticmethod
+            def save_password(k, v):
+                Creds.store[k] = v
+                return True
+
+        appmod.credentials = Creds()
+        s = self._settings()
+        s.path.parent.mkdir(parents=True, exist_ok=True)
+        s.path.write_text(
+            "user=01\ndomain=h\npassword=old\n"
+            "accounts=01|A;02|B\nactive_account=01\n"
+            'account_passwords={"02@h":"p2"}\n',
+            encoding="utf-8")
+        s2 = self._settings()
+        self.assertEqual(Creds.store.get("01@h"), "old")
+        self.assertEqual(Creds.store.get("02@h"), "p2")
+        text = s2.path.read_text(encoding="utf-8")
+        self.assertNotIn("old", text)
+        self.assertNotIn("p2", text)
+        self.assertIn("password=\n", text)
+
     def test_keyring_save_does_not_overwrite_new_password_with_old_fallback(self):
         class Creds:
             store = {}

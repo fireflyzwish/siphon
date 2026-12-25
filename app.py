@@ -194,15 +194,18 @@ class Settings:
             if driver not in ("alsa", "pulse"):
                 self.data[key] = "alsa,default"
         has_account = bool(self.data.get("user") and self.data.get("domain"))
+        need_save = bool(self.data.get("password")) or bool(
+            self._account_passwords())
         if self.keyring_ok and has_account:
             # Пароль берём из Secret Service; старый open-text в файле
             # мигрируем и стираем при следующем сохранении.
             pwd = credentials.load_password(self._account_key())
             fallback = self._account_passwords()
+            plain_pwd = self.data.get("password")
             if pwd is None and fallback.get(self._account_key()):
                 pwd = fallback[self._account_key()]
-            if pwd is None and self.data.get("password"):
-                pwd = self.data["password"]
+            if pwd is None and plain_pwd:
+                pwd = plain_pwd
                 credentials.save_password(self._account_key(), pwd)
             self.data["password"] = pwd or ""
             # переносим остальные пароли из fallback-карты в keyring
@@ -215,6 +218,12 @@ class Settings:
                         all_ok = False
             if all_ok:
                 self.data["account_passwords"] = ""
+            if need_save:
+                # убираем открытый пароль/карту из файла после миграции
+                try:
+                    self.save()
+                except OSError:
+                    pass
         else:
             # Fallback: файл с правами 0600. Если текущий пароль в строке
             # password пуст, берём его из карты паролей аккаунтов.
