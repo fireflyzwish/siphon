@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -222,7 +223,11 @@ def write_contacts(run_dir: Path, contacts: list[dict], domain: str = "",
             if not domain:
                 continue
             aor = f"{number}@{domain}"
-        aor = aor.replace("\n", " ").replace("\r", " ").strip()
+        # Внутри <sip:...> не должно быть переводов строк, пробелов и
+        # угловых скобок, иначе сломается весь файл contacts.
+        aor = re.sub(r"[\s<>\"\\]", "", aor)
+        if not aor:
+            continue
         name = _escape(c.get("name", "") or number)
         prm = ";presence=p2p" if (blf and c.get("presence")) else ""
         lines.append(f'"{name}" <sip:{aor}>{prm}\n')

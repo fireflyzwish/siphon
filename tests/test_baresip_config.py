@@ -72,6 +72,19 @@ class TestWriteAccounts(unittest.TestCase):
         self.assertEqual(lines, [])
 
 
+class TestWriteContacts(unittest.TestCase):
+    def test_malformed_number_sanitized(self):
+        tmp = Path(tempfile.mkdtemp())
+        p = bc.write_contacts(tmp, [{
+            "name": "Bad", "number": "10>1 \n202", "presence": True,
+        }], domain="h")
+        lines = [l for l in p.read_text(encoding="utf-8").splitlines()
+                 if l.startswith('"')]
+        self.assertEqual(len(lines), 1)
+        self.assertIn("<sip:101202@h>", lines[0])
+        self.assertNotIn(">1", lines[0])
+
+
 class TestEscape(unittest.TestCase):
     def test_semicolon_escaped(self):
         # Точка с запятой в формате baresip разделяет параметры,
