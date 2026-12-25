@@ -500,6 +500,7 @@ class MainWindow(QMainWindow):
         self._muted = False
         self._presence: dict[str, str] = {}
         self._blf_enabled = self.settings.data.get("blf", "true") != "false"
+        self._blf_applied = self._blf_enabled
         self._incoming_peer: str | None = None
         self._selected_contact: str | None = None
         self._editing_contact: str | None = None
@@ -1989,15 +1990,17 @@ class MainWindow(QMainWindow):
             credentials.delete_password(old_key)
 
         reconnect_keys = (
-            "domain", "user", "password", "regint", "outbound",
-            "transport", "answermode", "audio_source", "audio_player",
-            "audio_alert", "blf",
+            "domain", "user", "password", "display_name", "regint",
+            "outbound", "transport", "answermode", "audio_source",
+            "audio_player", "audio_alert",
         )
         connection_changed = any(
             old_data.get(k) != self.settings.data.get(k)
             for k in reconnect_keys
         )
-        need_restart = (connection_changed or not self.baresip.alive
+        blf_changed = self._blf_enabled != self._blf_applied
+        need_restart = (connection_changed or blf_changed
+                        or not self.baresip.alive
                         or not self.client.connected)
         if need_restart:
             self.client.stop()
@@ -2077,6 +2080,7 @@ class MainWindow(QMainWindow):
             self.baresip.configure(self.settings, blf=self._blf_enabled)
             self._sync_recorder_audio()
             self.baresip.start()
+            self._blf_applied = self._blf_enabled
         except OSError as exc:
             self.connect_btn.setEnabled(True)
             self.account_status.setText(
