@@ -48,6 +48,8 @@ class SettingsTestCase(unittest.TestCase):
         self.assertEqual(s.data["audio_source"], "alsa,default")
         self.assertEqual(s.data["audio_player"], "alsa,default")
         self.assertEqual(s.data["language"], "ru")
+        self.assertEqual(s.data["auto_record"], "true")
+        self.assertEqual(s.data["blf"], "true")
 
     def test_language_roundtrip(self):
         s = self._settings()

@@ -1,7 +1,6 @@
 """Трей Siphon на QSystemTrayIcon (StatusNotifierItem в KDE/Wayland) и автозапуск."""
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from PyQt6.QtGui import QAction

@@ -110,6 +110,8 @@ class Settings:
             "audio_player": "alsa,default",
             "audio_alert": "alsa,default",
             "language": "",
+            "auto_record": "true",
+            "blf": "true",
             "close_action": "ask",  # ask / tray / quit
             "dnd": "false",
         }
@@ -370,7 +372,7 @@ class MainWindow(QMainWindow):
         self.calllog = CallLog()
 
         self._last_recording: str | None = None
-        self._auto_record = True
+        self._auto_record = self.settings.data.get("auto_record", "true") != "false"
         self._closing = False
         self._cleaned = False
         self._calls: dict[str, dict] = {}
@@ -378,7 +380,7 @@ class MainWindow(QMainWindow):
         self._held = False
         self._muted = False
         self._presence: dict[str, str] = {}
-        self._blf_enabled = True
+        self._blf_enabled = self.settings.data.get("blf", "true") != "false"
         self._incoming_peer: str | None = None
         self._selected_contact: str | None = None
         self._editing_contact: str | None = None
@@ -389,6 +391,7 @@ class MainWindow(QMainWindow):
         self._pending_dtmf = ""
         self._phase = "idle"
         self._dnd = self.settings.data.get("dnd") == "true"
+        self._dnd_synced = False
         self._online = False
         self._status_manual = False
         self._status_syncing = False
@@ -571,9 +574,8 @@ class MainWindow(QMainWindow):
         root.addWidget(self.autostart_check)
 
         self.autorec_check = QCheckBox(tr("Record calls automatically"))
-        self.autorec_check.setChecked(True)
-        self.autorec_check.toggled.connect(
-            lambda checked: setattr(self, "_auto_record", bool(checked)))
+        self.autorec_check.setChecked(self._auto_record)
+        self.autorec_check.toggled.connect(self._on_autorec_toggled)
         root.addWidget(self.autorec_check)
 
         self.ask_close_check = QCheckBox(tr("Ask on first close"))
@@ -1207,8 +1209,15 @@ class MainWindow(QMainWindow):
         self._log(tr("contact status {number}: {status}",
                      number=number, status=status_label(status)))
 
+    def _on_autorec_toggled(self, checked: bool) -> None:
+        self._auto_record = bool(checked)
+        self.settings.data["auto_record"] = "true" if self._auto_record else "false"
+        self.settings.save()
+
     def _on_blf_toggled(self, checked: bool) -> None:
         self._blf_enabled = bool(checked)
+        self.settings.data["blf"] = "true" if self._blf_enabled else "false"
+        self.settings.save()
         self.baresip.configure(self.settings, blf=self._blf_enabled)
         self._log(tr("BLF enabled (applies after reconnect)")
                   if self._blf_enabled
@@ -1791,6 +1800,10 @@ class MainWindow(QMainWindow):
             self.tabs.setCurrentIndex(old_tab)
         self._update_call_controls()
         self._update_dnd_button()
+        if self.recorder.active:
+            self.rec_btn.set_icon("stop", self._c["red"])
+            self.rec_btn.set_accent("red")
+            self.rec_btn.setToolTip(tr("Stop recording"))
         if self._phase != "idle":
             call = next(iter(self._calls.values()), None)
             peer = (call["number"] if call else
@@ -1827,8 +1840,7 @@ class MainWindow(QMainWindow):
                                  on_event=self._on_event,
                                  on_response=self._on_response)
         self.client.start()
-        if self._dnd:
-            QTimer.singleShot(600, lambda: self._send("dnd", "true"))
+        self._dnd_synced = False
         self.connect_btn.setEnabled(True)
         self.account_status.setText(tr("starting, waiting for registration…"))
         pid = self.baresip.proc.pid if self.baresip.proc else "?"
@@ -2017,7 +2029,9 @@ class MainWindow(QMainWindow):
         self.settings.save()
         if self.client.connected:
             self._send("dnd", self.settings.data["dnd"])
+            self._dnd_synced = True
         else:
+            self._dnd_synced = False
             self._log(tr("DND saved, but baresip is not connected"))
         self._update_dnd_button()
         if hasattr(self, "tray"):
@@ -2211,6 +2225,13 @@ class MainWindow(QMainWindow):
         else:
             if not self._status_manual:
                 self._set_status(tr("Offline"), online=False)
+        if self.client.connected:
+            if not self._dnd_synced:
+                # применяем сохранённый DND, как только ctrl-соединение готово
+                self._send("dnd", self.settings.data.get("dnd", "false"))
+                self._dnd_synced = True
+        else:
+            self._dnd_synced = False
         if self.client.connected:
             self._refresh_calls()
             if self._blf_enabled and self._tick_count % 4 == 0:

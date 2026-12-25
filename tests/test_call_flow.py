@@ -258,6 +258,26 @@ class TestCallFlow(unittest.TestCase):
                          "param": "200 OK"})
         self.assertEqual(w.status_combo.currentData(), "offline")
 
+    def test_dnd_is_synced_once_when_connected(self):
+        import types
+        w = self.w
+        real_client, real_baresip = w.client, w.baresip
+        w.client = types.SimpleNamespace(connected=True)
+        w.baresip = types.SimpleNamespace(alive=False)
+        w.settings.data["dnd"] = "true"
+        w._dnd_synced = False
+        w._sent.clear()
+        try:
+            w._tick()
+            w._tick()
+        finally:
+            w.client = real_client
+            w.baresip = real_baresip
+            w.settings.data["dnd"] = "false"
+            w._dnd_synced = False
+        self.assertEqual([c for c in w._sent if c[0] == "dnd"],
+                         [("dnd", "true")])
+
     # ---------- разбор listcalls ----------
 
     def test_parse_calls_and_apply(self):
