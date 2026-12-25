@@ -46,6 +46,25 @@ class Recorder:
         self._loopbacks: list[subprocess.Popen] = []
         self._mix_created = False
         self.mode = "mix"
+        self.source_override: str | None = None
+        self.sink_override: str | None = None
+
+    @staticmethod
+    def _pulse_device(value: str | None) -> str | None:
+        v = (value or "").strip()
+        if v.startswith("pulse,"):
+            return v.split(",", 1)[1].strip() or None
+        return None
+
+    def set_audio_devices(self, audio_source: str | None = None,
+                          audio_player: str | None = None) -> None:
+        """Учитывает выбранные в настройках Pulse/PipeWire устройства.
+
+        Для ALSA-значений (`alsa,default`) оставляем системные
+        устройства по умолчанию из pactl.
+        """
+        self.source_override = self._pulse_device(audio_source)
+        self.sink_override = self._pulse_device(audio_player)
 
     @property
     def active(self) -> bool:
@@ -73,10 +92,14 @@ class Recorder:
         return bool(self._run(["which", "pw-record"]).strip())
 
     def _default_sink(self) -> str:
+        if self.sink_override:
+            return self.sink_override
         out = self._run(["pactl", "get-default-sink"])
         return out.strip()
 
     def _input_source(self) -> str:
+        if self.source_override:
+            return self.source_override
         out = self._run(["pactl", "get-default-source"])
         return out.strip()
 
@@ -175,7 +198,13 @@ class Recorder:
             self._notify(False, tr("PipeWire/recording source unavailable"))
             return None
 
-        self.out_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            self.out_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        except OSError as exc:
+            self._stop_loopbacks()
+            self._notify(False, tr("failed to start recording: {exc}",
+                                   exc=exc))
+            return None
         stamp = time.strftime("%Y%m%d-%H%M%S")
         safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in label)[:40]
         path = self.out_dir / f"{stamp}-{safe}.wav"

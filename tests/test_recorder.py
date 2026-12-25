@@ -61,6 +61,16 @@ class TestRecorderMixLoopbacks(unittest.TestCase):
         loopbacks = [c for c in self.popen_calls if c[0] == "pw-loopback"]
         self.assertEqual(len(loopbacks), 4)
 
+    def test_audio_device_override(self):
+        rec = Recorder(out_dir=self.tmp)
+        rec._run = lambda cmd, timeout=3.0: "default-from-pactl\n"
+        rec.set_audio_devices("pulse,my-mic", "pulse,my-sink")
+        self.assertEqual(rec._input_source(), "my-mic")
+        self.assertEqual(rec._default_sink(), "my-sink")
+        rec.set_audio_devices("alsa,default", "alsa,default")
+        self.assertEqual(rec._input_source(), "default-from-pactl")
+        self.assertEqual(rec._default_sink(), "default-from-pactl")
+
     def test_empty_recording_removed_and_returns_none(self):
         rec = Recorder(out_dir=self.tmp)
         path = self.tmp / "empty.wav"

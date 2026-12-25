@@ -412,6 +412,7 @@ class MainWindow(QMainWindow):
                                  on_event=self._on_event,
                                  on_response=self._on_response)
         self.recorder = Recorder(on_state=self._on_rec_state)
+        self._sync_recorder_audio()
 
         self._build_ui()
         self._refresh_contacts()
@@ -1824,17 +1825,27 @@ class MainWindow(QMainWindow):
         self.baresip._reg_cache_key = None
         self.baresip._reg_cache = None
 
+    def _sync_recorder_audio(self) -> None:
+        if hasattr(self, "recorder"):
+            self.recorder.set_audio_devices(
+                self.settings.data.get("audio_source"),
+                self.settings.data.get("audio_player"),
+            )
+
     def _do_restart(self) -> None:
         self.client.stop()
         self.baresip.stop()
         try:
             self.baresip.configure(self.settings, blf=self._blf_enabled)
+            self._sync_recorder_audio()
             self.baresip.start()
         except OSError as exc:
             self.connect_btn.setEnabled(True)
             self.account_status.setText(
                 tr("baresip not found or failed to start"))
             self._log(tr("baresip start error: {exc}", exc=exc))
+            self._status_manual = False
+            self._set_status(tr("Offline"), online=False)
             return
         self.client = CtrlClient(port=CTRL_PORT,
                                  on_event=self._on_event,
