@@ -214,6 +214,17 @@ class TestCallFlow(unittest.TestCase):
         self.assertIsNone(w._incoming_peer)
         self.assertEqual(w._phase, "outgoing")
 
+    def test_restart_reset_stops_recording_and_hides_call_ui(self):
+        w = self.w
+        w._handle_event({"type": "CALL_ESTABLISHED", "class": "call",
+                         "id": "c1", "peeruri": "sip:101@h"})
+        self.assertTrue(self.rec.active)
+        w._reset_call_state()
+        self.assertEqual(w._phase, "idle")
+        self.assertFalse(self.rec.active)
+        self.assertTrue(w.call_state.isHidden())
+        self.assertFalse(w.hold_btn.isEnabled())
+
     def test_transfer_panel_closes_when_call_ends(self):
         w = self.w
         w._handle_event({"type": "CALL_ESTABLISHED", "class": "call",

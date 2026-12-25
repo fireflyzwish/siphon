@@ -1162,6 +1162,7 @@ class MainWindow(QMainWindow):
             if self.baresip.alive or self.client.connected:
                 self.client.stop()
                 self.baresip.stop()
+                self._reset_call_state()
                 self._status_manual = False
                 self._set_status(tr("Offline"), online=False)
             self._refresh_account_combo()
@@ -1802,6 +1803,19 @@ class MainWindow(QMainWindow):
             self.mute_btn.setToolTip(
                 tr("Mute microphone (during a call)"))
 
+    def _reset_call_state(self) -> None:
+        """Сбрасывает состояние звонка при остановке/перезапуске baresip."""
+        if self.recorder.active or getattr(self.recorder, "current_path", None):
+            self.recorder.stop()
+        self._last_recording = None
+        self._calls = {}
+        self._incoming_peer = None
+        self._pending_dtmf = ""
+        self._held = False
+        self._muted = False
+        self._set_call_phase("idle")
+        self._show_call_state("")
+
     def _set_call_phase(self, phase: str) -> None:
         changed = phase != getattr(self, "_phase", "idle")
         self._phase = phase
@@ -2044,6 +2058,7 @@ class MainWindow(QMainWindow):
     def _do_restart(self) -> None:
         self.client.stop()
         self.baresip.stop()
+        self._reset_call_state()
         try:
             self.baresip.configure(self.settings, blf=self._blf_enabled)
             self._sync_recorder_audio()
