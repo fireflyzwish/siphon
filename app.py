@@ -1950,6 +1950,7 @@ class MainWindow(QMainWindow):
             self._do_restart()
 
     def _on_connect_clicked(self, *_args) -> None:
+        old_data = dict(self.settings.data)
         old_key = self.settings._account_key()
         old_lang = i18n.get_language()
         for k, entry in self.entries.items():
@@ -1987,12 +1988,24 @@ class MainWindow(QMainWindow):
         if self.settings.keyring_ok and old_key != new_key:
             credentials.delete_password(old_key)
 
-        self.client.stop()
-        self.baresip.stop()
-        self._reset_call_state()
-        self.connect_btn.setEnabled(False)
-        self.account_status.setText(tr("restarting…"))
-        QTimer.singleShot(400, self._do_restart)
+        reconnect_keys = (
+            "domain", "user", "password", "regint", "outbound",
+            "transport", "answermode", "audio_source", "audio_player",
+            "audio_alert", "blf",
+        )
+        connection_changed = any(
+            old_data.get(k) != self.settings.data.get(k)
+            for k in reconnect_keys
+        )
+        need_restart = (connection_changed or not self.baresip.alive
+                        or not self.client.connected)
+        if need_restart:
+            self.client.stop()
+            self.baresip.stop()
+            self._reset_call_state()
+            self.connect_btn.setEnabled(False)
+            self.account_status.setText(tr("restarting…"))
+            QTimer.singleShot(400, self._do_restart)
         if new_lang != old_lang:
             i18n.set_language(new_lang)
             QTimer.singleShot(0, self._rebuild_for_language)
