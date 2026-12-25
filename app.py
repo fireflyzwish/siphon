@@ -669,7 +669,9 @@ class MainWindow(QMainWindow):
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.audio_player_combo.setMinimumContentsLength(18)
         form.addRow(tr("Output device"), self.audio_player_combo)
-        self._refresh_audio_combos()
+        # Список устройств запрашиваем при открытии настроек, чтобы не
+        # задерживать запуск приложения вызовами pactl.
+        self._refresh_audio_combos(load_devices=False)
 
         self.language_combo = QComboBox()
         for code, label in i18n.LANGUAGES.items():
@@ -1675,10 +1677,14 @@ class MainWindow(QMainWindow):
         finally:
             combo.blockSignals(blocked)
 
-    def _refresh_audio_combos(self, refresh: bool = False) -> None:
+    def _refresh_audio_combos(self, refresh: bool = False,
+                              load_devices: bool = True) -> None:
         if not hasattr(self, "audio_source_combo"):
             return
-        devices = audio_devices.list_devices(refresh=refresh)
+        if load_devices:
+            devices = audio_devices.list_devices(refresh=refresh)
+        else:
+            devices = {"sources": [], "sinks": []}
         cur_src = (self.audio_source_combo.currentData()
                    if self.audio_source_combo.count()
                    else self.settings.data.get("audio_source"))
