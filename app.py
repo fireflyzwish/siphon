@@ -1162,9 +1162,9 @@ class MainWindow(QMainWindow):
             if self.baresip.alive or self.client.connected:
                 self.client.stop()
                 self.baresip.stop()
-                self._reset_call_state()
-                self._status_manual = False
-                self._set_status(tr("Offline"), online=False)
+            self._reset_call_state()
+            self._status_manual = False
+            self._set_status(tr("Offline"), online=False)
             self._refresh_account_combo()
             for k, e in getattr(self, "entries", {}).items():
                 if k in ("user", "display_name", "password"):
@@ -1989,6 +1989,7 @@ class MainWindow(QMainWindow):
 
         self.client.stop()
         self.baresip.stop()
+        self._reset_call_state()
         self.connect_btn.setEnabled(False)
         self.account_status.setText(tr("restarting…"))
         QTimer.singleShot(400, self._do_restart)
