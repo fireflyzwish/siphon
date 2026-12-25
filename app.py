@@ -152,6 +152,18 @@ class Settings:
             return self._account_passwords().get(account)
         return self._account_passwords().get(account)
 
+    def remember_password_only(self, account: str, password: str) -> None:
+        """Сохраняет пароль аккаунта, не меняя текущий активный аккаунт."""
+        if not password:
+            return
+        if self.keyring_ok:
+            credentials.save_password(account, password)
+        else:
+            mapping = self._account_passwords()
+            mapping[account] = password
+            self.data["account_passwords"] = self._save_account_passwords(
+                mapping)
+
     def load(self) -> None:
         if self.path.exists():
             try:
@@ -198,10 +210,14 @@ class Settings:
         else:
             # Fallback: файл с правами 0600. Если текущий пароль в строке
             # password пуст, берём его из карты паролей аккаунтов.
-            pwd = self.data.get("password") or self._account_passwords().get(
-                self._account_key(), "")
+            mapping = self._account_passwords()
+            key = self._account_key()
+            pwd = self.data.get("password") or mapping.get(key, "")
             self.data["password"] = pwd
-            pass
+            if pwd and mapping.get(key) != pwd:
+                mapping[key] = pwd
+                self.data["account_passwords"] = self._save_account_passwords(
+                    mapping)
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -1116,9 +1132,12 @@ class MainWindow(QMainWindow):
                 self._refresh_account_combo()
                 self._switch_account(remaining[0])
                 return True
+            old_key = f"{user}@{self.settings.data.get('domain', '')}"
+            old_pwd = self.settings.data.get("password", "")
             self.settings.data["active_account"] = ""
             self.settings.data["user"] = ""
             self.settings.data["display_name"] = ""
+            self.settings.remember_password_only(old_key, old_pwd)
             self.settings.data["password"] = ""
             self.settings.save()
             if self.baresip.alive or self.client.connected:

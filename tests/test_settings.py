@@ -203,6 +203,18 @@ class SettingsTestCase(unittest.TestCase):
                       s.path.read_text(encoding="utf-8"))
         self.assertEqual(stat.S_IMODE(s.path.stat().st_mode), 0o600)
 
+    def test_legacy_single_password_available_for_switching(self):
+        """Старый файл с одним password тоже попадает в карту аккаунтов."""
+        s = self._settings()
+        s.path.parent.mkdir(parents=True, exist_ok=True)
+        s.path.write_text(
+            "user=01\ndomain=h\npassword=oldpass\n"
+            "accounts=01|A;02|B\nactive_account=01\n",
+            encoding="utf-8")
+        s2 = self._settings()
+        self.assertEqual(s2.data["password"], "oldpass")
+        self.assertEqual(s2.load_password_for("01@h"), "oldpass")
+
     def test_fallback_keeps_passwords_of_multiple_accounts(self):
         """Без keyring пароли разных аккаунтов не затирают друг друга."""
         s = self._settings()
