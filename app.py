@@ -1418,6 +1418,8 @@ class MainWindow(QMainWindow):
         items = load_contacts()
         existing = next((c for c in items if c.get("number") == num), None)
         if existing is not None:
+            if bool(existing.get("presence", True)) != bool(presence):
+                existing.pop("status", None)
             existing["name"] = name or num
             existing["presence"] = presence
         else:
@@ -1452,6 +1454,8 @@ class MainWindow(QMainWindow):
         # Убираем возможный дубликат с новым номером (кроме редактируемого)
         items = [c for c in items
                  if c is contact or c.get("number") != new_num]
+        if bool(contact.get("presence", True)) != bool(presence):
+            contact.pop("status", None)
         contact["name"] = name or new_num
         contact["number"] = new_num
         contact["presence"] = presence

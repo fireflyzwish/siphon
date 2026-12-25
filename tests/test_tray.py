@@ -80,6 +80,29 @@ class TestAutostart(unittest.TestCase):
             self.assertFalse(path.exists())
 
 
+class TestTrayStatusPriority(unittest.TestCase):
+    def test_call_status_wins_over_dnd(self):
+        class FakeTray:
+            def __init__(self):
+                self.tip = ""
+
+            def setIcon(self, _icon):
+                pass
+
+            def setToolTip(self, tip):
+                self.tip = tip
+
+        t = Tray.__new__(Tray)
+        t._tray = FakeTray()
+        t._actions = {}
+        t.set_call_state(True, dnd=True)
+        self.assertIn("разговор", t._tray.tip)
+        t.set_call_state(False, outgoing=True, dnd=True)
+        self.assertIn("исходящий", t._tray.tip)
+        t.set_call_state(False, incoming=True, outgoing=True, dnd=True)
+        self.assertIn("входящий", t._tray.tip)
+
+
 class TestMinimizeSafety(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
