@@ -1249,10 +1249,26 @@ class MainWindow(QMainWindow):
             if c.get("number") == number:
                 c["presence"] = (status == "online")
                 c["status"] = status
-        save_contacts(items)
+        self._save_contacts_file(items)
         self._refresh_contacts()
         self._log(tr("contact status {number}: {status}",
                      number=number, status=status_label(status)))
+
+    def _configure_baresip(self) -> bool:
+        try:
+            self.baresip.configure(self.settings, blf=self._blf_enabled)
+            return True
+        except OSError as exc:
+            self._log(tr("baresip config error: {exc}", exc=exc))
+            return False
+
+    def _save_contacts_file(self, items: list[dict]) -> bool:
+        try:
+            save_contacts(items)
+            return True
+        except OSError as exc:
+            self._log(tr("contacts save error: {exc}", exc=exc))
+            return False
 
     def _on_autorec_toggled(self, checked: bool) -> None:
         self._auto_record = bool(checked)
@@ -1263,7 +1279,7 @@ class MainWindow(QMainWindow):
         self._blf_enabled = bool(checked)
         self.settings.data["blf"] = "true" if self._blf_enabled else "false"
         self.settings.save()
-        self.baresip.configure(self.settings, blf=self._blf_enabled)
+        self._configure_baresip()
         self._log(tr("BLF enabled (applies after reconnect)")
                   if self._blf_enabled
                   else tr("BLF disabled (applies after reconnect)"))
@@ -1287,8 +1303,9 @@ class MainWindow(QMainWindow):
         else:
             items.append({"name": name or num, "number": num,
                           "presence": presence})
-        save_contacts(items)
-        self.baresip.configure(self.settings, blf=self._blf_enabled)
+        if not self._save_contacts_file(items):
+            return
+        self._configure_baresip()
         self._refresh_contacts()
         self._log(tr("contact added: {num}", num=num))
 
@@ -1318,9 +1335,10 @@ class MainWindow(QMainWindow):
         contact["name"] = name or new_num
         contact["number"] = new_num
         contact["presence"] = presence
-        save_contacts(items)
+        if not self._save_contacts_file(items):
+            return
         self._selected_contact = new_num
-        self.baresip.configure(self.settings, blf=self._blf_enabled)
+        self._configure_baresip()
         self._refresh_contacts()
         self._log(tr("contact updated: {num}", num=new_num))
 
@@ -1333,10 +1351,11 @@ class MainWindow(QMainWindow):
 
     def _delete_contact(self, number: str) -> None:
         items = [c for c in load_contacts() if c.get("number") != number]
-        save_contacts(items)
+        if not self._save_contacts_file(items):
+            return
         if self._selected_contact == number:
             self._selected_contact = None
-        self.baresip.configure(self.settings, blf=self._blf_enabled)
+        self._configure_baresip()
         self._refresh_contacts()
         self._log(tr("contact deleted: {number}", number=number))
 

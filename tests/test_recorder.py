@@ -61,6 +61,20 @@ class TestRecorderMixLoopbacks(unittest.TestCase):
         loopbacks = [c for c in self.popen_calls if c[0] == "pw-loopback"]
         self.assertEqual(len(loopbacks), 4)
 
+    def test_recording_file_created_0600(self):
+        import stat
+        rec = Recorder(out_dir=self.tmp)
+        rec._pick_target = lambda: "target"
+        rec.available = lambda: True
+        with mock.patch.object(recmod.subprocess, "Popen",
+                               lambda *a, **k: _FakeProc()):
+            path = rec.start("private")
+        self.assertIsNotNone(path)
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        rec._proc = None
+        rec._path = None
+        rec._loopbacks = []
+
     def test_audio_device_override(self):
         rec = Recorder(out_dir=self.tmp)
         rec._run = lambda cmd, timeout=3.0: "default-from-pactl\n"

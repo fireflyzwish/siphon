@@ -28,11 +28,12 @@ def save_contacts(items: list[dict], path: Path = CONTACTS_PATH) -> None:
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     tmp = path.with_name(f".{path.name}.tmp")
     try:
-        with tmp.open("w", encoding="utf-8") as fh:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(items, fh, ensure_ascii=False, indent=2)
             fh.flush()
             os.fsync(fh.fileno())
-        tmp.chmod(0o600)
+        os.chmod(tmp, 0o600)
         os.replace(tmp, path)
     finally:
         try:

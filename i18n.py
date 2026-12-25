@@ -242,6 +242,10 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
             "baresip завершился сразу после запуска: порт занят "
             "или ошибка в конфиге (подробности в baresip.log)"
         ),
+        "baresip config error: {exc}": (
+            "ошибка записи конфигурации baresip: {exc}"
+        ),
+        "contacts save error: {exc}": "ошибка сохранения контактов: {exc}",
         "baresip start error: {exc}": "ошибка запуска baresip: {exc}",
         "registration: {status}": "регистрация: {status}",
         "DND saved, but baresip is not connected": (
@@ -493,6 +497,12 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "baresip exited immediately after start: port busy or config error (see baresip.log)": (
             "baresip terminato subito dopo l'avvio: porta occupata "
             "o errore di configurazione (vedi baresip.log)"
+        ),
+        "baresip config error: {exc}": (
+            "errore scrittura configurazione baresip: {exc}"
+        ),
+        "contacts save error: {exc}": (
+            "errore salvataggio contatti: {exc}"
         ),
         "baresip start error: {exc}": "errore avvio baresip: {exc}",
         "registration: {status}": "registrazione: {status}",

@@ -217,6 +217,17 @@ class Recorder:
         while path.exists():
             path = self.out_dir / f"{base}-{n}.wav"
             n += 1
+        # Создаём файл заранее с правами 0600: pw-record откроет его
+        # поверх, сохранив права, и запись не будет доступна другим
+        # пользователям во время разговора.
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            os.close(fd)
+        except OSError as exc:
+            self._stop_loopbacks()
+            self._notify(False, tr("failed to start recording: {exc}",
+                                   exc=exc))
+            return None
 
         cmd = ["pw-record", "--target", target, "--format", "s16",
                "--rate", "16000", "--channels", "1", str(path)]
@@ -225,6 +236,10 @@ class Recorder:
                 cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError as exc:
             self._stop_loopbacks()
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
             self._notify(False, tr("failed to start recording: {exc}",
                                    exc=exc))
             return None

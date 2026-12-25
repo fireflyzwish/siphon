@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import csv
+import os
 import re
 import time
 from pathlib import Path
@@ -53,14 +54,15 @@ class CallLog:
     def _append(self, row: dict) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         new = not self.path.exists() or self.path.stat().st_size == 0
-        with self.path.open("a", encoding="utf-8", newline="") as fh:
+        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8", newline="") as fh:
             w = csv.DictWriter(fh, fieldnames=(
                 "timestamp", "direction", "peer", "status", "recording", "duration"))
             if new:
                 w.writeheader()
             w.writerow(row)
         try:
-            self.path.chmod(0o600)
+            os.chmod(self.path, 0o600)
         except OSError:
             pass
 
