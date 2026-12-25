@@ -203,6 +203,21 @@ class SettingsTestCase(unittest.TestCase):
                       s.path.read_text(encoding="utf-8"))
         self.assertEqual(stat.S_IMODE(s.path.stat().st_mode), 0o600)
 
+    def test_fallback_keeps_passwords_of_multiple_accounts(self):
+        """Без keyring пароли разных аккаунтов не затирают друг друга."""
+        s = self._settings()
+        s.data.update({"user": "01", "domain": "h", "password": "pwd01",
+                       "accounts": "01|A;02|B", "active_account": "01"})
+        s.save()
+        s.data.update({"user": "02", "password": "pwd02",
+                       "active_account": "02"})
+        s.save()
+        self.assertEqual(s.load_password_for("01@h"), "pwd01")
+        self.assertEqual(s.load_password_for("02@h"), "pwd02")
+        s2 = self._settings()
+        s2.data["user"] = "01"
+        self.assertEqual(s2.load_password_for("01@h"), "pwd01")
+
 
 class TestCredentialsLocked(unittest.TestCase):
     """Заблокированная коллекция не должна вызывать запрос пароля."""

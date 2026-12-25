@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import signal
@@ -104,6 +105,7 @@ class Settings:
             "display_name": "",
             "accounts": "",
             "active_account": "",
+            "account_passwords": "",
             "regint": "120",
             "outbound": "",
             "transport": "udp",
@@ -122,6 +124,33 @@ class Settings:
 
     def _account_key(self) -> str:
         return f"{self.data['user']}@{self.data['domain']}"
+
+    def _account_passwords(self) -> dict[str, str]:
+        """Резервная карта паролей для режима без keyring."""
+        raw = self.data.get("account_passwords", "")
+        if not raw:
+            return {}
+        try:
+            data = json.loads(raw)
+        except (TypeError, ValueError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {str(k): str(v) for k, v in data.items() if v}
+
+    def _save_account_passwords(self, mapping: dict[str, str]) -> str:
+        if not mapping:
+            return ""
+        return json.dumps(mapping, ensure_ascii=False, separators=(",", ":"))
+
+    def load_password_for(self, account: str) -> str | None:
+        """Пароль указанного аккаунта: keyring или резервная карта файла."""
+        if self.keyring_ok:
+            pwd = credentials.load_password(account)
+            if pwd:
+                return pwd
+            return self._account_passwords().get(account)
+        return self._account_passwords().get(account)
 
     def load(self) -> None:
         if self.path.exists():
@@ -149,12 +178,29 @@ class Settings:
             # Пароль берём из Secret Service; старый open-text в файле
             # мигрируем и стираем при следующем сохранении.
             pwd = credentials.load_password(self._account_key())
+            fallback = self._account_passwords()
+            if pwd is None and fallback.get(self._account_key()):
+                pwd = fallback[self._account_key()]
             if pwd is None and self.data.get("password"):
                 pwd = self.data["password"]
                 credentials.save_password(self._account_key(), pwd)
             self.data["password"] = pwd or ""
+            # переносим остальные пароли из fallback-карты в keyring
+            all_ok = True
+            for key, value in fallback.items():
+                if not value:
+                    continue
+                if credentials.load_password(key) is None:
+                    if not credentials.save_password(key, value):
+                        all_ok = False
+            if all_ok:
+                self.data["account_passwords"] = ""
         else:
-            # Fallback: файл с правами 0600 (пароль остаётся в data).
+            # Fallback: файл с правами 0600. Если текущий пароль в строке
+            # password пуст, берём его из карты паролей аккаунтов.
+            pwd = self.data.get("password") or self._account_passwords().get(
+                self._account_key(), "")
+            self.data["password"] = pwd
             pass
 
     def save(self) -> None:
@@ -165,8 +211,27 @@ class Settings:
                 self._account_key(), to_write.get("password", ""))
             if stored:
                 to_write["password"] = ""  # в файле пароль не храним
+                mapping = self._account_passwords()
+                all_ok = True
+                for key, value in mapping.items():
+                    if value and not credentials.save_password(key, value):
+                        all_ok = False
+                if all_ok:
+                    to_write["account_passwords"] = ""
+                    self.data["account_passwords"] = ""
             # Если keyring внезапно недоступен, пароль остаётся в файле 0600,
             # чтобы не потерять его.
+        else:
+            mapping = self._account_passwords()
+            key = self._account_key()
+            pwd = to_write.get("password", "")
+            if pwd:
+                mapping[key] = pwd
+            else:
+                mapping.pop(key, None)
+            encoded = self._save_account_passwords(mapping)
+            to_write["account_passwords"] = encoded
+            self.data["account_passwords"] = encoded
         tmp = self.path.with_name(f".{self.path.name}.tmp")
         try:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -986,7 +1051,7 @@ class MainWindow(QMainWindow):
         self.settings.data["user"] = user
         self.settings.data["display_name"] = entry[1]
         try:
-            pwd = credentials.load_password(
+            pwd = self.settings.load_password_for(
                 f"{user}@{self.settings.data['domain']}")
         except Exception:
             pwd = None
@@ -2010,7 +2075,8 @@ class MainWindow(QMainWindow):
 
     def _handle_event(self, msg: dict) -> bool:
         etype = msg.get("type", "")
-        self._log(tr("event {etype}", etype=etype))
+        if etype != "CALL_RTCP":
+            self._log(tr("event {etype}", etype=etype))
 
         recording = None
         if etype in ("CALL_ESTABLISHED", "CALL_ANSWERED"):
@@ -2030,7 +2096,10 @@ class MainWindow(QMainWindow):
             recording = self._last_recording
             self._last_recording = None
 
-        if msg.get("class") == "call":
+        if (msg.get("class") == "call" and etype in (
+                "CALL_INCOMING", "CALL_OUTGOING", "CALL_RINGING",
+                "CALL_PROGRESS", "CALL_ESTABLISHED", "CALL_ANSWERED",
+                "CALL_CLOSED")):
             self.calllog.on_event(msg, recording)
             self._load_history()
 
