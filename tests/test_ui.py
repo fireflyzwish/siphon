@@ -36,6 +36,26 @@ class TestMainWindow(unittest.TestCase):
         w = self.win.width()
         self.assertLessEqual(w, 420, f"окно слишком широкое: {w}")
 
+    def test_history_columns_fill_wide_window(self):
+        """На широком окне колонки истории растягиваются на всю ширину."""
+        w = self.win
+        old_size = w.size()
+        try:
+            w.resize(820, 720)
+            w.tabs.setCurrentIndex(2)
+            _pump()
+            vp = w.hist_table.viewport().width()
+            cols = [w.hist_table.columnWidth(i) for i in range(6)]
+            self.assertLessEqual(abs(sum(cols) - vp), 2,
+                                 f"колонки {cols} не заполняют {vp}")
+            # панель набора на широком окне не растягивается на всю ширину
+            w.tabs.setCurrentIndex(0)
+            _pump()
+            self.assertLessEqual(w.number_entry.width(), 460)
+        finally:
+            w.resize(old_size)
+            _pump()
+
     def test_history_page_is_narrow(self):
         """Таблица истории больше не растягивает окно."""
         _pump()

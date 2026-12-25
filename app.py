@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-from PyQt6.QtCore import QObject, QPoint, QSize, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QPoint, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QColor, QDesktopServices
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -33,6 +33,7 @@ from PyQt6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -384,6 +385,7 @@ class MainWindow(QMainWindow):
         self._history_row: dict | None = None
         self._history_rows: list[dict] = []
         self._contact_cache: list[tuple] = []
+        self._hist_base_widths: list[int] | None = None
         self._pending_dtmf = ""
         self._phase = "idle"
         self._dnd = self.settings.data.get("dnd") == "true"
@@ -605,7 +607,16 @@ class MainWindow(QMainWindow):
     def _build_calls_page(self) -> QWidget:
         c = self._c
         page = QWidget()
-        root = QVBoxLayout(page)
+        outer = QHBoxLayout(page)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        # На широком окне панель набора не растягивается на всю ширину,
+        # а остаётся компактной по центру.
+        content = QWidget()
+        content.setMaximumWidth(460)
+        content.setSizePolicy(QSizePolicy.Policy.Expanding,
+                              QSizePolicy.Policy.Expanding)
+        root = QVBoxLayout(content)
         root.setContentsMargins(4, 8, 4, 4)
         root.setSpacing(8)
 
@@ -710,6 +721,7 @@ class MainWindow(QMainWindow):
                     self.dnd_btn, self.rec_btn):
             bottom.addWidget(btn, 1, Qt.AlignmentFlag.AlignHCenter)
         root.addLayout(bottom)
+        root.addStretch(1)
 
         self.status_bar = QFrame()
         self.status_bar.setObjectName("statusBar")
@@ -733,6 +745,9 @@ class MainWindow(QMainWindow):
 
         self._update_dnd_button()
         self._refresh_account_combo()
+        outer.addStretch(1)
+        outer.addWidget(content, 100)
+        outer.addStretch(1)
         return page
 
     def _build_contacts_page(self) -> QWidget:
@@ -753,8 +768,10 @@ class MainWindow(QMainWindow):
             [tr("Name"), tr("Number"), tr("Status")])
         self._setup_table(self.cont_table)
         hh = self.cont_table.horizontalHeader()
+        hh.setMinimumSectionSize(20)
+        # Имя занимает свободное место, номер и статус — по содержимому.
         hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
-        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.cont_table.itemSelectionChanged.connect(self._on_contact_selected)
         self.cont_table.cellDoubleClicked.connect(self._on_contact_activated)
@@ -806,11 +823,12 @@ class MainWindow(QMainWindow):
         self.hist_table.setTextElideMode(Qt.TextElideMode.ElideNone)
         hh = self.hist_table.horizontalHeader()
         hh.setMinimumSectionSize(20)
-        # Все колонки — по содержимому, без сокращений. Если данные
-        # не помещаются, появляется горизонтальная прокрутка.
+        # Ширины колонок подбираются адаптивно: по содержимому, а на
+        # широком окне свободное место распределяется между колонками.
         for col in (0, 1, 2, 3, 4, 5):
-            hh.setSectionResizeMode(col, QHeaderView.ResizeMode.ResizeToContents)
+            hh.setSectionResizeMode(col, QHeaderView.ResizeMode.Fixed)
         hh.setStretchLastSection(False)
+        self.hist_table.viewport().installEventFilter(self)
         self.hist_table.itemSelectionChanged.connect(self._on_history_selected)
         self.hist_table.cellDoubleClicked.connect(
             self._on_history_double_clicked)
@@ -1335,7 +1353,51 @@ class MainWindow(QMainWindow):
                 table.setItem(r, 5, rec_item)
         finally:
             table.blockSignals(blocked)
+        self._calc_history_widths()
+        self._fit_history_columns()
         return False
+
+    def _calc_history_widths(self) -> None:
+        """Запоминает минимальные ширины колонок истории по содержимому."""
+        table = self.hist_table
+        table.resizeColumnsToContents()
+        base = [table.columnWidth(i) for i in range(table.columnCount())]
+        if len(base) >= 6:
+            base[1] = max(base[1], 32)
+            base[5] = max(base[5], 32)
+        self._hist_base_widths = base
+
+    def _fit_history_columns(self) -> None:
+        """Растягивает колонки истории на свободную ширину окна."""
+        if not hasattr(self, "hist_table"):
+            return
+        base = self._hist_base_widths
+        if not base or len(base) != self.hist_table.columnCount():
+            return
+        avail = self.hist_table.viewport().width()
+        if avail <= 0:
+            return
+        widths = list(base)
+        total = sum(base)
+        if avail > total:
+            extra = avail - total
+            weights = {0: 1, 2: 2, 3: 1, 4: 1}
+            weight_sum = sum(weights.values())
+            used = 0
+            for col, weight in weights.items():
+                add = int(extra * weight / weight_sum)
+                widths[col] += add
+                used += add
+            widths[2] += extra - used
+        for col, width in enumerate(widths):
+            self.hist_table.setColumnWidth(col, width)
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if (hasattr(self, "hist_table")
+                and obj is self.hist_table.viewport()
+                and event.type() in (QEvent.Type.Resize, QEvent.Type.Show)):
+            self._fit_history_columns()
+        return super().eventFilter(obj, event)
 
     def _on_history_selected(self) -> None:
         selected = self.hist_table.selectedItems()
