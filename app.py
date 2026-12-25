@@ -156,12 +156,22 @@ class Settings:
                 to_write["password"] = ""  # в файле пароль не храним
             # Если keyring внезапно недоступен, пароль остаётся в файле 0600,
             # чтобы не потерять его.
-        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write("# Siphon settings\n")
-            for k, v in to_write.items():
-                fh.write(f"{k}={v}\n")
-        os.chmod(self.path, 0o600)
+        tmp = self.path.with_name(f".{self.path.name}.tmp")
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write("# Siphon settings\n")
+                for k, v in to_write.items():
+                    fh.write(f"{k}={v}\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, self.path)
+        finally:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 # --------------------------------------------------------------------------
@@ -1059,6 +1069,17 @@ class MainWindow(QMainWindow):
 
     # ---------- контакты ----------
 
+    def _contact_presence_key(self, number: str) -> str:
+        """Ключ `user@host` для сопоставления с выводом presence."""
+        s = str(number or "").strip()
+        s = re.sub(r"^sips?:", "", s, flags=re.IGNORECASE)
+        s = s.split(";", 1)[0].split("?", 1)[0]
+        if "@" not in s:
+            s = f"{s}@{self.settings.data.get('domain', '')}"
+        user, _, host = s.partition("@")
+        host = host.split(":", 1)[0]
+        return f"{user}@{host}"
+
     def _refresh_contacts(self) -> bool:
         items = load_contacts()
         colors = {"online": self._c["green"],
@@ -1068,13 +1089,15 @@ class MainWindow(QMainWindow):
         new_rows: list[tuple[str, str, str, str, str]] = []
         for c in items:
             num = str(c.get("number", "") or "")
-            key = num if "@" in num else f"{num}@{self.settings.data['domain']}"
-            key = key.split(":", 1)[0] if ":" in key else key
+            key = self._contact_presence_key(num)
             st = None
             for uri, value in self._presence.items():
                 u = re.sub(r"^sips?:", "", uri, flags=re.IGNORECASE)
-                u = u.split(";", 1)[0]
-                if u.split(":", 1)[0] == key:
+                u = u.split(";", 1)[0].split("?", 1)[0]
+                if ":" in u.partition("@")[2]:
+                    user, _, host = u.partition("@")
+                    u = f"{user}@{host.split(':', 1)[0]}"
+                if u == key:
                     st = value
                     break
             if st is None:
@@ -1567,6 +1590,10 @@ class MainWindow(QMainWindow):
             log_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND,
                           0o600)
+            try:
+                os.chmod(log_path, 0o600)
+            except OSError:
+                pass
             with os.fdopen(fd, "a", encoding="utf-8") as fh:
                 fh.write(line + "\n")
         except OSError:
@@ -1680,7 +1707,7 @@ class MainWindow(QMainWindow):
         if self._phase != "active":
             self._log(tr("transfer is available only during an active call"))
             return
-        if "@" not in target:
+        if not re.match(r"^sips?:", target, flags=re.IGNORECASE):
             target = self._dial_target_for(target)
         self._send("transfer", target)
         self._show_call_state("transfer", self._short_number(target))
@@ -1699,6 +1726,10 @@ class MainWindow(QMainWindow):
             if (domain.split(":", 1)[0] == ob_host.split(":", 1)[0]
                     and ":" in ob_host):
                 host = f"{domain.split(':', 1)[0]}:{ob_host.split(':', 1)[1]}"
+        if "@" in number:
+            if re.match(r"^sips?:", number, flags=re.IGNORECASE):
+                return number
+            return f"sip:{number}"
         if "@" not in number:
             return f"sip:{number}@{host}"
         return number

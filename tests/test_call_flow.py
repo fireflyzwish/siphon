@@ -98,6 +98,22 @@ class TestCallFlow(unittest.TestCase):
                          "sip:101@127.0.0.1:5060")
         self.assertEqual(self.w._dial_target_for("sip:101@host"),
                          "sip:101@host")
+        self.assertEqual(self.w._dial_target_for("101@host"),
+                         "sip:101@host")
+
+    def test_presence_matches_sip_uri_contact(self):
+        from unittest import mock
+        w = self.w
+        contact = {"name": "Alice", "number": "sip:101@127.0.0.1",
+                   "presence": True}
+        w._presence = {"sip:101@127.0.0.1:5060": "online"}
+        with mock.patch.object(appmod, "load_contacts",
+                               return_value=[contact]):
+            w._refresh_contacts()
+        self.assertEqual(w.cont_table.item(0, 2).text(), "В сети")
+        w._presence = {}
+        with mock.patch.object(appmod, "load_contacts", return_value=[]):
+            w._refresh_contacts()
 
     def test_dial_target_parses_dtmf_suffix(self):
         self.w.number_entry.setText("101, 12#34")
