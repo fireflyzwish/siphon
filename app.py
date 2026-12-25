@@ -2152,6 +2152,10 @@ class MainWindow(QMainWindow):
             self._set_call_phase("incoming")
             self._log(tr("incoming call: {peer}", peer=peer))
             self._show_call_state("incoming", peer)
+            # Если окно было свёрнуто в трей/свёрнуто — показываем его,
+            # чтобы пользователь увидел входящий вызов.
+            if self.isHidden() or self.isMinimized():
+                self._show_window()
         elif etype == "CALL_OUTGOING":
             self._set_call_phase("outgoing")
             self._log(tr("outgoing call: {peer}", peer=peer))
@@ -2169,8 +2173,9 @@ class MainWindow(QMainWindow):
         elif etype == "CALL_CLOSED":
             self._calls.pop(msg.get("id"), None)
             phase = self._phase_from_calls()
-            if phase == "idle":
+            if phase != "incoming":
                 self._incoming_peer = None
+            if phase == "idle":
                 self._held = False
                 self._muted = False
             self._set_call_phase(phase)

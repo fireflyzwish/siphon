@@ -204,6 +204,16 @@ class TestCallFlow(unittest.TestCase):
                          "param": "sip:103@h"})
         self.assertEqual(w.call_state.property("state"), "transfer")
 
+    def test_closed_incoming_does_not_poison_remaining_outgoing(self):
+        w = self.w
+        w._incoming_peer = "sip:101@h"
+        w._calls = {"c2": {"uri": "sip:102@h", "state": "OUTGOING",
+                           "number": "102"}}
+        w._handle_event({"type": "CALL_CLOSED", "class": "call",
+                         "id": "c1", "peeruri": "sip:101@h"})
+        self.assertIsNone(w._incoming_peer)
+        self.assertEqual(w._phase, "outgoing")
+
     def test_transfer_panel_closes_when_call_ends(self):
         w = self.w
         w._handle_event({"type": "CALL_ESTABLISHED", "class": "call",
@@ -248,6 +258,15 @@ class TestCallFlow(unittest.TestCase):
         self.assertEqual(ts_item.text(), rows[0]["timestamp"])
         self.assertEqual(len(ts_item.text()), 19)
         self.assertEqual(st_item.text(), "исходящий")
+
+    def test_incoming_call_shows_hidden_window(self):
+        w = self.w
+        w.hide()
+        self.assertTrue(w.isHidden())
+        w._handle_event({"type": "CALL_INCOMING", "class": "call",
+                         "id": "c1", "peeruri": "sip:101@h"})
+        _pump()
+        self.assertFalse(w.isHidden())
 
     def test_incoming_call_accept_from_contact(self):
         w = self.w
