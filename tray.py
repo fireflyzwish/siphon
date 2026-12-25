@@ -111,6 +111,7 @@ class Tray:
         self._dnd = False
         self._active = False
         self._incoming = False
+        self._outgoing = False
         self._status_key = "ready for calls"
         self._tray = QSystemTrayIcon(icons.app_icon())
         self._tray.setToolTip(APP_NAME)
@@ -159,16 +160,20 @@ class Tray:
         active: bool,
         incoming: bool = False,
         dnd: bool = False,
+        outgoing: bool = False,
     ) -> None:
         self._active = bool(active)
         self._incoming = bool(incoming)
+        self._outgoing = bool(outgoing)
         self._dnd = bool(dnd)
         if incoming:
             variant, self._status_key = "incoming", "incoming call"
-        elif dnd:
-            variant, self._status_key = "dnd", "do not disturb"
+        elif outgoing:
+            variant, self._status_key = "outgoing", "outgoing call"
         elif active:
             variant, self._status_key = "active", "in a call"
+        elif dnd:
+            variant, self._status_key = "dnd", "do not disturb"
         else:
             variant, self._status_key = "idle", "ready for calls"
         try:

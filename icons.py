@@ -180,6 +180,7 @@ _APP_GRADIENTS = {
     "idle": ("#22c55e", "#0d9488"),
     "active": ("#16a34a", "#0ea5e9"),
     "incoming": ("#3b82f6", "#6366f1"),
+    "outgoing": ("#f59e0b", "#f97316"),
     "dnd": ("#ef4444", "#f97316"),
 }
 

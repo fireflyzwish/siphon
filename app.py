@@ -1369,6 +1369,7 @@ class MainWindow(QMainWindow):
             if self._presence_key_from_uri(uri) == key:
                 self._presence.pop(uri, None)
         self._save_contacts_file(items)
+        self._configure_baresip()
         self._refresh_contacts()
         self._log(tr("contact status {number}: {status}",
                      number=number, status=status_label(status)))
@@ -1805,6 +1806,7 @@ class MainWindow(QMainWindow):
             self.tray.set_call_state(
                 phase == "active",
                 incoming=(phase == "incoming"),
+                outgoing=(phase == "outgoing"),
                 dnd=self._dnd,
             )
 
@@ -2021,6 +2023,7 @@ class MainWindow(QMainWindow):
             self.tray.set_call_state(
                 self._phase == "active",
                 incoming=(self._phase == "incoming"),
+                outgoing=(self._phase == "outgoing"),
                 dnd=self._dnd,
             )
         # статус регистрации кэшируется уже переведённой строкой
@@ -2240,6 +2243,7 @@ class MainWindow(QMainWindow):
                 self.tray.set_call_state(
                     self._phase == "active",
                     incoming=(self._phase == "incoming"),
+                    outgoing=(self._phase == "outgoing"),
                     dnd=self._dnd,
                 )
         self._log(text)
@@ -2260,6 +2264,7 @@ class MainWindow(QMainWindow):
             self.tray.set_call_state(
                 self._phase == "active",
                 incoming=(self._phase == "incoming"),
+                outgoing=(self._phase == "outgoing"),
                 dnd=self._dnd,
             )
         self._log(tr("DND: on") if self._dnd else tr("DND: off"))
