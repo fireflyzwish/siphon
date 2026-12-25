@@ -174,8 +174,10 @@ class Settings:
                 if "=" not in line or line.startswith("#"):
                     continue
                 k, _, v = line.partition("=")
-                if k.strip() in self.data:
-                    self.data[k.strip()] = v.strip()
+                key = k.strip()
+                if key in self.data:
+                    # Пароль может содержать значимые пробелы по краям.
+                    self.data[key] = v if key == "password" else v.strip()
         self.data["language"] = i18n.normalize(self.data.get("language"))
         try:
             self.data["regint"] = str(
@@ -1918,7 +1920,10 @@ class MainWindow(QMainWindow):
         old_key = self.settings._account_key()
         old_lang = i18n.get_language()
         for k, entry in self.entries.items():
-            self.settings.data[k] = entry.text()
+            value = entry.text()
+            if k != "password":
+                value = value.strip()
+            self.settings.data[k] = value
         self.settings.data["transport"] = (
             self.transport_combo.currentData() or "udp")
         self.settings.data["answermode"] = (

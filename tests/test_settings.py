@@ -139,6 +139,14 @@ class SettingsTestCase(unittest.TestCase):
         self.assertEqual(s2.data["transport"], "udp")
         self.assertEqual(s2.data["answermode"], "manual")
 
+    def test_password_with_spaces_preserved(self):
+        s = self._settings()
+        s.data.update({"user": "01", "domain": "h",
+                       "password": "  secret pass  "})
+        s.save()
+        self.assertEqual(self._settings().data["password"],
+                         "  secret pass  ")
+
     def test_password_not_written_to_file(self):
         """С keyring пароль не должен попадать в файл."""
         class Creds:
