@@ -43,13 +43,22 @@ def save_contacts(items: list[dict], path: Path = CONTACTS_PATH) -> None:
 
 
 def parse_contacts_response(data: str) -> dict[str, str]:
-    """Разбирает `--- Contacts (N) ---` → {uri: presence_status}.
+    r"""Разбирает `--- Contacts (N) ---` → {uri: presence_status}.
 
     Формат строки: `>     \x1b[32mOnline\x1b[;m Name <sip:101@host>`
+
+    Статус — первый токен после маркера списка, поэтому якоримся на
+    начало строки: прежний `re.search(r"\b(Unknown|Online|...)\s+...")`
+    находил слово и внутри display-имени, из-за чего
+    `> Anna Offline <sip:101@pbx>` давало ложный статус «offline».
     """
     result: dict[str, str] = {}
     for line in ANSI.sub("", data or "").splitlines():
-        m = re.search(r"\b(Unknown|Online|Offline|Busy)\s+(.*?)\s*<sips?:([^>]+)>", line)
-        if m:
-            result[f"sip:{m.group(3)}"] = STATUS_MAP[m.group(1)]
+        text = line.strip()
+        m = re.match(r"(?:>\s*)?(Unknown|Online|Offline|Busy)\b(.*)$", text)
+        if not m:
+            continue
+        uri = re.search(r"<sips?:([^>]+)>", m.group(2))
+        if uri:
+            result[f"sip:{uri.group(1)}"] = STATUS_MAP[m.group(1)]
     return result

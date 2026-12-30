@@ -12,6 +12,7 @@ import conftest_path  # noqa: F401
 
 import app as appmod
 import baresip_config as bc
+from contacts_store import parse_contacts_response
 
 
 def _pump():
@@ -106,6 +107,41 @@ class TestContactStatus(unittest.TestCase):
             self.w._presence = {}
             with mock.patch.object(appmod, "load_contacts", return_value=contacts):
                 self.w._refresh_contacts()
+
+
+class TestParseContacts(unittest.TestCase):
+    """Разбор `contacts`: статус только на своём месте."""
+
+    def test_status_prefix_is_parsed(self):
+        data = "> \x1b[32mOnline\x1b[;m Anna <sip:101@pbx>\n"
+        self.assertEqual(parse_contacts_response(data),
+                         {"sip:101@pbx": "online"})
+
+    def test_status_word_inside_name_is_not_a_status(self):
+        data = "> \x1b[32mAnna Offline\x1b[;m <sip:101@pbx>\n"
+        self.assertEqual(parse_contacts_response(data), {})
+        data = "> \x1b[32mAnna\x1b[;m Busy <sip:101@pbx>\n"
+        self.assertEqual(parse_contacts_response(data), {})
+
+    def test_status_before_name_with_busy_in_name(self):
+        data = "> \x1b[32mOffline\x1b[;m Anna Busy <sip:101@pbx>\n"
+        self.assertEqual(parse_contacts_response(data),
+                         {"sip:101@pbx": "offline"})
+
+    def test_line_without_status_is_ignored(self):
+        data = "> \x1b[32mAnna\x1b[;m <sip:101@pbx>\n"
+        self.assertEqual(parse_contacts_response(data), {})
+
+    def test_multiple_lines_and_sip_scheme(self):
+        data = (
+            "--- Contacts (2) ---\n"
+            "> \x1b[32mOnline\x1b[;m Anna \x1b[;m<sip:101@pbx>;aor=h\n"
+            "> \x1b[33mBusy\x1b[;m Bob \x1b[;m<sips:102@pbx>\n"
+        )
+        self.assertEqual(
+            parse_contacts_response(data),
+            {"sip:101@pbx": "online", "sip:102@pbx": "busy"},
+        )
 
 
 if __name__ == "__main__":
