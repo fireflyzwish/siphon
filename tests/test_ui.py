@@ -224,7 +224,7 @@ class TestStatusComboSync(unittest.TestCase):
         w._orig_choose = w._choose_status
         w._choose_status = lambda sid: w._choices.append(sid)
         w._sent = []
-        w._send = lambda *a, **k: w._sent.append(a)
+        w._send = lambda *a, **k: w._sent.append(a) or True
         w._status_manual = False
         w._status_syncing = False
 

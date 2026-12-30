@@ -45,7 +45,7 @@ class TestContactStatus(unittest.TestCase):
         })
         w._presence = {}
         w._sent = []
-        w._send = lambda *a, **k: w._sent.append(a)
+        w._send = lambda *a, **k: w._sent.append(a) or True
         self.configured = []
         w._configure_baresip = lambda: self.configured.append(True) or True
 

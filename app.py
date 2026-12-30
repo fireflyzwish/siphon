@@ -1878,8 +1878,10 @@ class MainWindow(QMainWindow):
         if self._phase != "active":
             self._log(tr("hold is available only during a call"))
             return
-        self._held = not self._held
-        self._send("hold" if self._held else "resume")
+        want_hold = not self._held
+        if not self._send("hold" if want_hold else "resume"):
+            return
+        self._held = want_hold
         self._log(tr("hold enabled") if self._held else tr("hold released"))
         self._update_call_controls()
 
@@ -1887,8 +1889,10 @@ class MainWindow(QMainWindow):
         if self._phase != "active":
             self._log(tr("mute is available only during a call"))
             return
-        self._muted = not self._muted
-        self._send("mute")
+        want_mute = not self._muted
+        if not self._send("mute"):
+            return
+        self._muted = want_mute
         self._log(tr("microphone muted") if self._muted
                   else tr("microphone unmuted"))
         self._update_call_controls()
@@ -1933,7 +1937,8 @@ class MainWindow(QMainWindow):
             return
         if not re.match(r"^sips?:", target, flags=re.IGNORECASE):
             target = self._dial_target_for(target)
-        self._send("transfer", target)
+        if not self._send("transfer", target):
+            return
         self._show_call_state("transfer", self._short_number(target))
         self._log(tr("transfer call to {target}", target=target))
         self.transfer_entry.setText("")
@@ -2153,12 +2158,20 @@ class MainWindow(QMainWindow):
             self.account_status.setText(tr("baresip failed to start"))
             self._log(tr("baresip exited immediately after start: port busy or config error (see baresip.log)"))
 
-    def _send(self, command: str, params: str | None = None) -> None:
+    def _send(self, command: str, params: str | None = None) -> bool:
+        """Отправляет команду; True если ушла, False при CtrlError.
+
+        Вызывающий код должен менять UI-состояние только по True, иначе
+        при обрыве ctrl-соединения hold/mute/transfer рисуют состояние,
+        которого на backend'е нет.
+        """
         try:
             self.client.send(command, params)
+            return True
         except CtrlError as exc:
             self._log(tr("error sending {command}: {exc}",
                          command=command, exc=exc))
+            return False
 
     # ---------- события/ответы от baresip ----------
 

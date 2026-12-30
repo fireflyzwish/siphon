@@ -63,7 +63,7 @@ class TestCallFlow(unittest.TestCase):
             "outbound": "sip:127.0.0.1:5060",
         })
         w._sent = []
-        w._send = lambda *a, **k: w._sent.append(a)
+        w._send = lambda *a, **k: w._sent.append(a) or True
         w._refresh_calls = lambda: None
         w._phase = "idle"
         w._calls = {}
@@ -181,6 +181,23 @@ class TestCallFlow(unittest.TestCase):
         self.assertFalse(w._muted)
         self.assertEqual([c[0] for c in w._sent],
                          ["hold", "resume", "mute", "mute"])
+
+    def test_send_failure_does_not_update_ui(self):
+        """При сбое отправки hold/mute/transfer не меняют UI-состояние."""
+        w = self.w
+        # Реальный _send: клиент не подключён → CtrlError → False.
+        del w._send
+        w._phase = "active"
+        w._held = False
+        w._muted = False
+        w._on_hold_clicked()
+        self.assertFalse(w._held, "hold не должен инвертироваться при сбое")
+        w._on_mute_clicked()
+        self.assertFalse(w._muted, "mute не должен инвертироваться при сбое")
+        w.transfer_entry.setText("sip:102@h")
+        w._on_transfer_clicked()
+        self.assertEqual(w.transfer_entry.text(), "sip:102@h",
+                         "transfer не должен очищать поле при сбое")
 
     def test_transfer_flow_and_events(self):
         w = self.w
