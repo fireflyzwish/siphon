@@ -117,6 +117,16 @@ class TestCallFlow(unittest.TestCase):
         with mock.patch.object(appmod, "load_contacts", return_value=[]):
             w._refresh_contacts()
 
+    def test_contacts_response_replaces_presence(self):
+        """Новый ответ contacts — полный снимок, старые URI не залипают."""
+        w = self.w
+        w._presence = {"sip:999@h": "online"}
+        data = "--- Contacts (1) ---\n> Online Anna <sip:101@h>\n"
+        w._handle_response({"ok": True, "data": data})
+        self.assertNotIn("sip:999@h", w._presence,
+                         "устаревший URI presence не вычищен")
+        self.assertIn("sip:101@h", w._presence)
+
     def test_dial_target_parses_dtmf_suffix(self):
         self.w.number_entry.setText("101, 12#34")
         self.assertEqual(self.w._dial_target(), "sip:101@127.0.0.1:5060")

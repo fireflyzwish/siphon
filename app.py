@@ -94,6 +94,20 @@ CTRL_PORT = 4444
 # --------------------------------------------------------------------------
 # Хранилище настроек (простой ключ=значение)
 # --------------------------------------------------------------------------
+def _escape_setting(value: str) -> str:
+    """Экранирует обратный слэш и переводы строк для файла key=value."""
+    return (str(value).replace("\\", "\\\\")
+            .replace("\n", "\\n").replace("\r", "\\r"))
+
+
+def _unescape_setting(value: str) -> str:
+    """Обратная операция; терпима к старым файлам с одиночным '\\'."""
+    def repl(m):
+        ch = m.group(1)
+        return {"n": "\n", "r": "\r", "\\": "\\"}.get(ch, m.group(0))
+    return re.sub(r"\\(.)", repl, value)
+
+
 class Settings:
     """Аккаунт и прочие настройки в ~/.config/siphone/siphone.json_lite."""
 
@@ -178,7 +192,10 @@ class Settings:
                 key = k.strip()
                 if key in self.data:
                     # Пароль может содержать значимые пробелы по краям.
-                    self.data[key] = v if key == "password" else v.strip()
+                    if key == "password":
+                        self.data[key] = _unescape_setting(v)
+                    else:
+                        self.data[key] = _unescape_setting(v).strip()
         self.data["language"] = i18n.normalize(self.data.get("language"))
         try:
             self.data["regint"] = str(
@@ -281,7 +298,7 @@ class Settings:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write("# Siphon settings\n")
                 for k, v in to_write.items():
-                    fh.write(f"{k}={v}\n")
+                    fh.write(f"{k}={_escape_setting(v)}\n")
                 fh.flush()
                 os.fsync(fh.fileno())
             os.chmod(tmp, 0o600)
@@ -1399,7 +1416,8 @@ class MainWindow(QMainWindow):
                 # пока нет живого presence (см. _refresh_contacts).
                 c["status"] = status
         self._forget_presence(number)
-        self._save_contacts_file(items)
+        if not self._save_contacts_file(items):
+            return
         self._configure_baresip()
         self._refresh_contacts()
         self._log(tr("contact status {number}: {status}",
@@ -2238,7 +2256,9 @@ class MainWindow(QMainWindow):
                 "--- Active calls" in data or "--- No active calls" in data):
             self._apply_calls(self._parse_calls(data))
         elif isinstance(data, str) and "--- Contacts" in data:
-            self._presence.update(parse_contacts_response(data))
+            # Ответ — полный снимок списка контактов, поэтому заменяем
+            # карту, а не подмешиваем: исчезнувшие URI не должны залипать.
+            self._presence = parse_contacts_response(data)
             self._refresh_contacts()
         return False
 

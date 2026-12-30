@@ -53,6 +53,29 @@ class SettingsTestCase(unittest.TestCase):
         self.assertEqual(s.data["accounts"], "")
         self.assertEqual(s.data["active_account"], "")
 
+    def test_newline_in_value_roundtrips(self):
+        s = self._settings()
+        s.data["user"] = "01"
+        s.data["domain"] = "h"
+        s.data["display_name"] = "Line1\nLine2"
+        s.save()
+        text = s.path.read_text(encoding="utf-8")
+        self.assertIn("display_name=Line1\\nLine2", text)
+        s2 = self._settings()
+        self.assertEqual(s2.data["display_name"], "Line1\nLine2")
+
+    def test_setting_escape_helpers(self):
+        esc, unesc = appmod._escape_setting, appmod._unescape_setting
+        for v in ["a\nb", "a\\b", "a\rb", "plain", "a\\nb", "x\n\\y"]:
+            self.assertEqual(unesc(esc(v)), v)
+
+    def test_old_single_backslash_untouched(self):
+        s = self._settings()
+        s.path.parent.mkdir(parents=True, exist_ok=True)
+        s.path.write_text("display_name=C:\\path\\file\n", encoding="utf-8")
+        s2 = self._settings()
+        self.assertEqual(s2.data["display_name"], "C:\\path\\file")
+
     def test_accounts_and_active_persist(self):
         """Список аккаунтов и активный аккаунт переживают перезапуск."""
         s = self._settings()
