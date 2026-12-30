@@ -12,7 +12,7 @@ import conftest_path  # noqa: F401
 
 import app as appmod
 import baresip_config as bc
-from contacts_store import parse_contacts_response
+from contacts_store import load_contacts, parse_contacts_response, save_contacts
 
 
 def _pump():
@@ -142,6 +142,33 @@ class TestParseContacts(unittest.TestCase):
             parse_contacts_response(data),
             {"sip:101@pbx": "online", "sip:102@pbx": "busy"},
         )
+
+
+class TestContactsStore(unittest.TestCase):
+    """Сохранение контактов: не затирать битый файл, уникальный tmp."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.path = self.dir / "contacts.json"
+
+    def test_save_and_load_roundtrip(self):
+        items = [{"name": "Alice", "number": "101"}]
+        save_contacts(items, path=self.path)
+        self.assertEqual(load_contacts(self.path), items)
+
+    def test_corrupt_file_is_preserved_before_overwrite(self):
+        self.path.write_text("{broken json", encoding="utf-8")
+        save_contacts([{"name": "New", "number": "102"}], path=self.path)
+        corrupt = self.path.with_name(self.path.name + ".corrupt")
+        self.assertTrue(corrupt.exists(), "битый файл затёрт без резерва")
+        self.assertEqual(corrupt.read_text(encoding="utf-8"), "{broken json")
+        self.assertEqual(load_contacts(self.path),
+                         [{"name": "New", "number": "102"}])
+
+    def test_save_leaves_no_tmp_files(self):
+        save_contacts([{"number": "101"}], path=self.path)
+        leftovers = [p for p in self.dir.iterdir() if p.suffix == ".tmp"]
+        self.assertEqual(leftovers, [])
 
 
 if __name__ == "__main__":
