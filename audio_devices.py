@@ -64,14 +64,23 @@ def _pactl_list(kind: str) -> str:
 
 
 def list_devices(refresh: bool = False) -> dict[str, list[tuple[str, str]]]:
-    """Возвращает {'sources': [...], 'sinks': [...]}."""
+    """Возвращает {'sources': [...], 'sinks': [...]}.
+
+    При сбое pactl (пустой вывод) не затираем ранее полученный кэш пустыми
+    списками — иначе временный сбой оставлял бы приложение без устройств.
+    """
     global _cache
     if _cache and not refresh:
         return {k: list(v) for k, v in _cache.items()}
-    result = {
-        "sources": parse_pactl(_pactl_list("sources"), "sources"),
-        "sinks": parse_pactl(_pactl_list("sinks"), "sinks"),
-    }
+    result: dict[str, list[tuple[str, str]]] = {}
+    for kind in ("sources", "sinks"):
+        raw = _pactl_list(kind)
+        if raw.strip():
+            result[kind] = parse_pactl(raw, kind)
+        elif kind in _cache:
+            result[kind] = list(_cache[kind])
+        else:
+            result[kind] = []
     _cache = result
     return {k: list(v) for k, v in result.items()}
 

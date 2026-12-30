@@ -9,6 +9,7 @@ import conftest_path  # noqa: F401
 
 import audio_devices
 import baresip_config as bc
+from unittest import mock
 
 SOURCES = """Source #62
 \tState: SUSPENDED
@@ -54,6 +55,42 @@ class TestParsePactl(unittest.TestCase):
 
     def test_empty_output(self):
         self.assertEqual(audio_devices.parse_pactl("", "sources"), [])
+
+
+class TestListDevicesCache(unittest.TestCase):
+    def setUp(self):
+        self._orig = dict(audio_devices._cache)
+
+    def tearDown(self):
+        audio_devices._cache.clear()
+        audio_devices._cache.update(self._orig)
+
+    def test_pactl_failure_keeps_good_cache(self):
+        audio_devices._cache.clear()
+        audio_devices._cache.update({
+            "sources": [("pulse,mic", "Mic")],
+            "sinks": [("pulse,speakers", "Speakers")],
+        })
+        with mock.patch.object(audio_devices, "_pactl_list", return_value=""):
+            got = audio_devices.list_devices(refresh=True)
+        self.assertEqual(got["sources"], [("pulse,mic", "Mic")])
+        self.assertEqual(got["sinks"], [("pulse,speakers", "Speakers")])
+
+    def test_pactl_output_replaces_cache(self):
+        audio_devices._cache.clear()
+        audio_devices._cache.update({
+            "sources": [("pulse,old", "Old")],
+            "sinks": [("pulse,oldsink", "OldSink")],
+        })
+
+        def fake_pactl(kind):
+            return SOURCES if kind == "sources" else SINKS
+
+        with mock.patch.object(audio_devices, "_pactl_list", side_effect=fake_pactl):
+            got = audio_devices.list_devices(refresh=True)
+        self.assertEqual(got["sources"],
+                         [("pulse,alsa_input.usb.mic", "USB Microphone")])
+        self.assertEqual(len(got["sinks"]), 2)
 
 
 class TestWriteConfigAudio(unittest.TestCase):
