@@ -2,6 +2,7 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PyQt6.QtWidgets import QApplication, QPushButton
 
@@ -195,6 +196,65 @@ class TestAccountList(unittest.TestCase):
     def test_delete_button_exists(self):
         self.assertTrue(hasattr(self.w, "del_account_btn"))
         self.assertIsInstance(self.w.del_account_btn, QPushButton)
+
+    # ---------- сохранение аккаунта: пароли мультиаккаунта ----------
+
+    def _run_connect(self, old_user, new_user, new_disp, accounts, *,
+                     keyring=True):
+        """Прогнать _on_connect_clicked с безобидными заглушками.
+
+        `old_user` — какой аккаунт числится активным до открытия диалога
+        (от него считается old_key), `new_user` — что введено в полях.
+        Возвращает список ключей, удалённых из keyring.
+        """
+        w = self.w
+        w.settings.data["accounts"] = accounts
+        w.settings.data["active_account"] = old_user
+        w.settings.data["user"] = old_user
+        w.settings.data["domain"] = "h"
+        w.settings.data["display_name"] = "Старое"
+        w.entries["user"].setText(new_user)
+        w.entries["display_name"].setText(new_disp)
+        w.entries["domain"].setText("h")
+        deleted: list[str] = []
+        w.settings.keyring_ok = keyring
+        w._reset_call_state = lambda: None
+        w.client.stop = lambda: None
+        w.baresip.stop = lambda: None
+        w._rebuild_for_language = lambda: None
+        with mock.patch.object(appmod.credentials, "delete_password",
+                               side_effect=deleted.append), \
+                mock.patch.object(appmod.credentials, "save_password",
+                                  return_value=True), \
+                mock.patch.object(appmod.credentials, "load_password",
+                                  return_value=None):
+            w._on_connect_clicked()
+        return deleted
+
+    def test_account_switch_keeps_old_keyring_password(self):
+        """Возврат к старому аккаунту не должен терять его пароль."""
+        w = self.w
+        try:
+            deleted = self._run_connect(
+                "01", "02", "Б", accounts="01|А;02|Б")
+        finally:
+            w.settings.keyring_ok = False
+        self.assertNotIn("01@h", deleted,
+                         "пароль старого аккаунта стёрт при переключении")
+        self.assertIn("02", [u for u, _ in w._accounts()])
+        self.assertIn("01", [u for u, _ in w._accounts()],
+                      "аккаунт должен остаться в списке")
+
+    def test_genuinely_removed_account_password_is_deleted(self):
+        """Если аккаунта в списке нет — стёртый пароль удаляем (чистка)."""
+        w = self.w
+        try:
+            deleted = self._run_connect(
+                "01", "02", "Б", accounts="02|Б")
+        finally:
+            w.settings.keyring_ok = False
+        self.assertIn("01@h", deleted,
+                      "осиротевший пароль аккаунта не удалён")
 
 
 if __name__ == "__main__":

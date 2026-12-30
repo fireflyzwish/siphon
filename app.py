@@ -2014,7 +2014,14 @@ class MainWindow(QMainWindow):
         self._remember_account()
         new_key = self.settings._account_key()
         if self.settings.keyring_ok and old_key != new_key:
-            credentials.delete_password(old_key)
+            # Пароль храним per-аккаунт, а `_remember_account` оставляет
+            # старый аккаунт в списке. Удалять его credentials можно
+            # только если аккаунта действительно не стало, иначе при
+            # возврате к старому аккаунту (мультиаккаунт) пароль стёрт.
+            old_user = old_key.split("@", 1)[0]
+            listed = {u for u, _ in self._accounts()}
+            if old_user and old_user not in listed:
+                credentials.delete_password(old_key)
 
         reconnect_keys = (
             "domain", "user", "password", "display_name", "regint",
