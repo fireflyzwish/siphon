@@ -295,5 +295,24 @@ class TestStatusComboSync(unittest.TestCase):
         self.assertNotIn("status_text", src)
 
 
+class TestLogWindow(unittest.TestCase):
+    """Окно лога читает только хвост большого файла."""
+
+    def test_log_window_reads_tail_of_large_file(self):
+        import tempfile
+        import widgets
+        tmp = Path(tempfile.mkdtemp())
+        log = tmp / "big.log"
+        body = "FIRSTLINE\n" + ("x" * 99 + "\n") * 5000 + "LASTLINE\n"
+        log.write_text(body, encoding="utf-8")
+        win = widgets.LogWindow(log)
+        try:
+            text = win.log_view.toPlainText()
+            self.assertNotIn("FIRSTLINE", text)
+            self.assertIn("LASTLINE", text)
+        finally:
+            win.deleteLater()
+
+
 if __name__ == "__main__":
     unittest.main()

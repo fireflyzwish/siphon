@@ -1,6 +1,8 @@
 """Трей Siphon на QSystemTrayIcon (StatusNotifierItem в KDE/Wayland) и автозапуск."""
 from __future__ import annotations
 
+import os
+import tempfile
 from pathlib import Path
 
 from PyQt6.QtGui import QAction
@@ -64,7 +66,21 @@ def enable_autostart(enable: bool) -> bool:
         # соответствовать текущему расположению проекта, а не старому
         # siphon.desktop с зашитым путём.
         content = _with_minimized(_default_desktop_entry())
-        path.write_text(content, encoding="utf-8")
+        # Атомарная запись: уникальный tmp + replace, чтобы не оставить
+        # обрезанный .desktop при сбое.
+        fd, tmp_name = tempfile.mkstemp(
+            dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+        tmp = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(content)
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, path)
+        finally:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
         return path.exists()
     if path.exists():
         path.unlink()
@@ -72,7 +88,20 @@ def enable_autostart(enable: bool) -> bool:
 
 
 def is_autostart_enabled() -> bool:
-    return autostart_path().exists()
+    path = autostart_path()
+    if not path.exists():
+        return False
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    # Файл есть, но может быть отключён изнутри (Hidden=true или
+    # X-GNOME-Autostart-enabled=false) — тогда автозапуск выключен.
+    for line in text.splitlines():
+        line = line.strip()
+        if line == "Hidden=true" or line == "X-GNOME-Autostart-enabled=false":
+            return False
+    return True
 
 
 def menu_items() -> list[tuple[int, str]]:

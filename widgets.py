@@ -136,8 +136,18 @@ class LogWindow(QDialog):
     def _load(self) -> None:
         if self._path.exists():
             try:
-                text = self._path.read_text(encoding="utf-8",
-                                            errors="replace")
+                # Читаем только хвост файла: лог может быть большим, а в
+                # окне всё равно ограниченное число блоков.
+                max_bytes = 262144
+                size = self._path.stat().st_size
+                with self._path.open("rb") as fh:
+                    if size > max_bytes:
+                        fh.seek(size - max_bytes)
+                    raw = fh.read()
+                text = raw.decode("utf-8", errors="replace")
+                if size > max_bytes and "\n" in text:
+                    # начало могло обрезаться посреди строки
+                    text = text.split("\n", 1)[1]
                 self.log_view.setPlainText(
                     text.replace("\x00", "").rstrip("\n"))
                 bar = self.log_view.verticalScrollBar()

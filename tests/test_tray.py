@@ -79,6 +79,26 @@ class TestAutostart(unittest.TestCase):
             traymod.enable_autostart(False)
             self.assertFalse(path.exists())
 
+    def test_autostart_hidden_counts_as_disabled(self):
+        tmp = Path(tempfile.mkdtemp())
+        with mock.patch.object(traymod, "real_home", return_value=tmp):
+            traymod.enable_autostart(True)
+            path = traymod.autostart_path()
+            path.write_text(path.read_text(encoding="utf-8")
+                            + "Hidden=true\n", encoding="utf-8")
+            self.assertFalse(traymod.is_autostart_enabled(),
+                             "Hidden=true должен считаться выключенным")
+            traymod.enable_autostart(False)
+
+    def test_autostart_leaves_no_tmp(self):
+        tmp = Path(tempfile.mkdtemp())
+        with mock.patch.object(traymod, "real_home", return_value=tmp):
+            traymod.enable_autostart(True)
+            parent = traymod.autostart_path().parent
+            leftovers = [p for p in parent.iterdir() if p.suffix == ".tmp"]
+            self.assertEqual(leftovers, [])
+            traymod.enable_autostart(False)
+
 
 class TestTrayStatusPriority(unittest.TestCase):
     def test_call_status_wins_over_dnd(self):
