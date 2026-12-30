@@ -2024,6 +2024,14 @@ class MainWindow(QMainWindow):
             self.settings.data["regint"] = "120"
         if "regint" in self.entries:
             self.entries["regint"].setText(self.settings.data["regint"])
+        # Пустой аккаунт write_accounts молча пропускает, и baresip
+        # оставался бы без учётки («waiting for registration» вечно).
+        # Не сохраняем и не перезапускаемся без логина/домена.
+        if (not self.settings.data.get("user", "").strip()
+                or not self.settings.data.get("domain", "").strip()):
+            self.account_status.setText(tr("enter login and domain"))
+            self._log(tr("enter login and domain"))
+            return
         new_lang = self.settings.data.get("language") or old_lang
         self.settings.save()
         self._remember_account()

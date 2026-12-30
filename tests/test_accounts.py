@@ -245,6 +245,33 @@ class TestAccountList(unittest.TestCase):
         self.assertIn("01", [u for u, _ in w._accounts()],
                       "аккаунт должен остаться в списке")
 
+    def test_connect_with_empty_domain_is_blocked(self):
+        """Пустой домен/логин: не сохраняем и не перезапускаемся."""
+        w = self.w
+        w.settings.data["accounts"] = ""
+        w.entries["user"].setText("01")
+        w.entries["domain"].setText("")
+        w.entries["display_name"].setText("А")
+        w.settings.keyring_ok = False
+        w._reset_call_state = lambda: None
+        w.client.stop = lambda: None
+        w.baresip.stop = lambda: None
+        w._rebuild_for_language = lambda: None
+        saved = []
+        orig_save = w.settings.save
+        w.settings.save = lambda: saved.append(True)
+        try:
+            w._on_connect_clicked()
+        finally:
+            w.settings.save = orig_save
+        self.assertEqual(saved, [],
+                         "save не должен вызываться при пустом домене")
+        self.assertEqual(w.settings.data["accounts"], "",
+                         "аккаунт не должен сохраняться без логина/домена")
+        self.assertEqual(
+            w.account_status.text(),
+            appmod.i18n.tr("enter login and domain"))
+
     def test_genuinely_removed_account_password_is_deleted(self):
         """Если аккаунта в списке нет — стёртый пароль удаляем (чистка)."""
         w = self.w
