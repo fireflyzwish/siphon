@@ -281,7 +281,12 @@ class Recorder:
                 path.chmod(0o600)
             except OSError:
                 pass
-        if path and path.exists() and path.stat().st_size > 44:
+        try:
+            size = path.stat().st_size if path and path.exists() else 0
+        except OSError:
+            # Гонка: файл удалён между exists() и stat() — не роняем stop().
+            size = 0
+        if path and size > 44:
             self._notify(False, tr("saved: {path}", path=path))
             return path
         if path and path.exists():

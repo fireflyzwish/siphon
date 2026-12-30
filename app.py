@@ -2491,7 +2491,14 @@ class MainWindow(QMainWindow):
         timer = getattr(self, "_timer", None)
         if timer is not None:
             timer.stop()
-        self.recorder.cleanup()
+        # Очистка записи не должна ронять shutsown: если recorder.cleanup()
+        # бросит OSError (гонка path.stat()), client/baresip всё равно
+        # должны остановиться, иначе осиротевший baresip держит порт,
+        # а повторная очистка уже блокируется флагом _cleaned.
+        try:
+            self.recorder.cleanup()
+        except Exception:
+            pass
         if hasattr(self, "tray"):
             self.tray.set_visible(False)
         log_win = getattr(self, "_log_win", None)
@@ -2507,8 +2514,14 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
             self._close_dialog = None
-        self.client.stop()
-        self.baresip.stop()
+        try:
+            self.client.stop()
+        except Exception:
+            pass
+        try:
+            self.baresip.stop()
+        except Exception:
+            pass
 
     def _on_destroy(self, *_args) -> None:
         self._cleanup()

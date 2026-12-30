@@ -184,6 +184,25 @@ class TestMainWindow(unittest.TestCase):
             self.win.client.stop = orig_stop_c
         self.assertEqual(calls, [], "статус не должен останавливать сервисы")
 
+    def test_cleanup_survives_recorder_error(self):
+        """Сбой recorder.cleanup() не блокирует остановку клиента и baresip."""
+        from unittest import mock
+        w = self.win
+        w._cleaned = False
+        stopped = []
+        with mock.patch.object(w.recorder, "cleanup",
+                               side_effect=OSError("stat race")), \
+                mock.patch.object(w.client, "stop",
+                                  side_effect=lambda: stopped.append("client")), \
+                mock.patch.object(w.baresip, "stop",
+                                  side_effect=lambda: stopped.append("baresip")):
+            w._cleanup()
+        w._cleaned = False  # tearDownClass проедет настоящей очисткой
+        self.assertIn("client", stopped,
+                      "client.stop не вызван после сбоя recordera")
+        self.assertIn("baresip", stopped,
+                      "baresip.stop не вызван после сбоя recordera")
+
 
 class TestStatusComboSync(unittest.TestCase):
     """Индикатор статуса в нижней панели и защита от рекурсии."""
