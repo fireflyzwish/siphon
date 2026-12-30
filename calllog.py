@@ -77,11 +77,12 @@ class CallLog:
         direction = event.get("direction", "")
         peer = format_peer(event.get("peeruri", ""))
 
-        # Направление определяем строго по факту входящего события:
-        # всё остальное — исходящее. Раньше direction брался из события,
-        # и исходящий звонок мог попасть в журнал как входящий.
-        is_incoming = etype == "CALL_INCOMING"
-
+        # Направление определяем строго по типу события: CALL_INCOMING —
+        # входящее, всё остальное — исходящее. Раньше direction брался
+        # из события, и исходящий звонок мог попасть в журнал как
+        # входящий. В самих событиях baresip поля direction нет, так
+        # что в фолбэках (когда CALL_INCOMING не дошло) оно может
+        # прийти только от внешнего вызывающего кода — если передано.
         if etype == "CALL_INCOMING" and cid:
             self._active[cid] = {"direction": "incoming", "peer": peer,
                                  "status": "missed", "ts": time.time()}
@@ -92,7 +93,7 @@ class CallLog:
         elif etype in ("CALL_ESTABLISHED", "CALL_ANSWERED") and cid:
             rec = self._active.get(cid)
             if rec is None:
-                rec = {"direction": "outgoing" if not is_incoming else "incoming",
+                rec = {"direction": direction or "outgoing",
                        "peer": peer, "status": "outgoing", "ts": time.time()}
                 self._active[cid] = rec
             # Исходящий, который сняли трубку, остаётся «исходящим» —
@@ -108,9 +109,14 @@ class CallLog:
                 # «Отвеченным» без CALL_ESTABLISHED не назовём — так
                 # мгновенно оборвавшиеся вызовы раньше попадали в
                 # журнал как «отвечен».
-                rec = {"direction": direction or ("incoming" if is_incoming else "outgoing"),
+                # Направление берём из события (оно же приходит и в
+                # CALL_INCOMING-фолбэке); без явного direction это
+                # исходящий/failed — единственное значение по умолчанию,
+                # т.к. в событии Closing направления baresip не несёт.
+                dir = direction or "outgoing"
+                rec = {"direction": dir,
                        "peer": peer,
-                       "status": "missed" if (direction or "") == "incoming" else "failed",
+                       "status": "missed" if dir == "incoming" else "failed",
                        "ts": time.time()}
             reason = str(event.get("param", ""))
             if rec["status"] == "missed" and "Connection reset by user" in reason:

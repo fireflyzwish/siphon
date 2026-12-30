@@ -74,6 +74,30 @@ class TestCallLogDirections(unittest.TestCase):
         ])
         self.assertEqual(row["direction"], "outgoing")
 
+    def test_untracked_closed_honours_explicit_direction(self):
+        """CALL_CLOSED без истории, но с direction=incoming → missed."""
+        row = self._run([
+            self._ev("CALL_CLOSED", "f1", direction="incoming"),
+        ])
+        self.assertEqual(row["direction"], "incoming")
+        self.assertEqual(row["status"], "missed")
+
+    def test_untracked_closed_without_direction_is_outgoing(self):
+        """Без direction единственное разумное умолчание — outgoing/failed."""
+        row = self._run([
+            self._ev("CALL_CLOSED", "f2"),
+        ])
+        self.assertEqual(row["direction"], "outgoing")
+        self.assertEqual(row["status"], "failed")
+
+    def test_untracked_established_with_incoming_direction(self):
+        row = self._run([
+            self._ev("CALL_ESTABLISHED", "f3", direction="incoming"),
+            self._ev("CALL_CLOSED", "f3"),
+        ])
+        self.assertEqual(row["direction"], "incoming")
+        self.assertEqual(row["status"], "answered")
+
     def test_reset_active_clears_incomplete_calls(self):
         self.log.on_event(self._ev("CALL_INCOMING", "z1"))
         self.assertIn("z1", self.log._active)
