@@ -12,6 +12,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -480,6 +481,7 @@ class _Bridge(QObject):
     event = pyqtSignal(dict)
     response = pyqtSignal(dict)
     rec_state = pyqtSignal(bool, str)
+    restart_done = pyqtSignal(bool, str)
 
 
 # --------------------------------------------------------------------------
@@ -508,6 +510,8 @@ class MainWindow(QMainWindow):
         self._auto_record = self.settings.data.get("auto_record", "true") != "false"
         self._closing = False
         self._cleaned = False
+        self._restarting = False
+        self._restart_pending = False
         self._calls: dict[str, dict] = {}
         self._selected_call: str | None = None
         self._held = False
@@ -541,6 +545,7 @@ class MainWindow(QMainWindow):
         self._bridge.event.connect(self._handle_event)
         self._bridge.response.connect(self._handle_response)
         self._bridge.rec_state.connect(self._handle_rec_state)
+        self._bridge.restart_done.connect(self._handle_restart_done)
 
         self.client = CtrlClient(port=CTRL_PORT,
                                  on_event=self._on_event,
@@ -2060,9 +2065,8 @@ class MainWindow(QMainWindow):
                         or not self.baresip.alive
                         or not self.client.connected)
         if need_restart:
-            self.client.stop()
-            self.baresip.stop()
-            self._reset_call_state()
+            # Блокирующие stop/start уйдут в фоновый поток внутри
+            # _do_restart — иначе GUI замирал бы на секунды.
             self.connect_btn.setEnabled(False)
             self.account_status.setText(tr("restarting…"))
             QTimer.singleShot(400, self._do_restart)
@@ -2134,32 +2138,70 @@ class MainWindow(QMainWindow):
             )
 
     def _do_restart(self) -> None:
-        self.client.stop()
-        self.baresip.stop()
+        """Асинхронный перезапуск baresip.
+
+        Блокирующие client.stop()/baresip.stop()/configure()/start() и
+        pactl-вызовы уходят в фоновый поток, иначе GUI замирал на ~10 с
+        (join клиента до 3.5 с + wait 3 с + _kill_stale). Результат
+        приходит через _bridge.restart_done в GUI-поток.
+        """
+        if self._restarting:
+            # Перезапуск уже идёт: запомним, что нужен ещё один круг
+            # (например, пользователь успел сохранить новые настройки).
+            self._restart_pending = True
+            return
+        self._restarting = True
+        self.connect_btn.setEnabled(False)
+        self.account_status.setText(tr("restarting…"))
+        # Состояние звонка и запись трогают Qt-виджеты — только GUI-поток.
         self._reset_call_state()
+        threading.Thread(target=self._restart_worker,
+                         name="siphon-restart", daemon=True).start()
+
+    def _restart_worker(self) -> None:
+        ok, err = True, ""
         try:
+            self.client.stop()
+            self.baresip.stop()
             self.baresip.configure(self.settings, blf=self._blf_enabled)
             self._sync_recorder_audio()
             self.baresip.start()
             self._blf_applied = self._blf_enabled
+            self.client = CtrlClient(port=CTRL_PORT,
+                                     on_event=self._on_event,
+                                     on_response=self._on_response)
+            self.client.start()
         except OSError as exc:
+            ok, err = False, str(exc)
+        except Exception as exc:  # noqa: BLE001 — поток не должен падать молча
+            ok, err = False, str(exc)
+        try:
+            self._bridge.restart_done.emit(ok, err)
+        except RuntimeError:
+            pass  # окно уже закрыто/удалено
+
+    def _handle_restart_done(self, ok: bool, err: str) -> None:
+        self._restarting = False
+        if self._closing:
+            return
+        if not ok:
             self.connect_btn.setEnabled(True)
             self.account_status.setText(
                 tr("baresip not found or failed to start"))
-            self._log(tr("baresip start error: {exc}", exc=exc))
+            self._log(tr("baresip start error: {exc}", exc=err))
             self._status_manual = False
             self._set_status(tr("Offline"), online=False)
-            return
-        self.client = CtrlClient(port=CTRL_PORT,
-                                 on_event=self._on_event,
-                                 on_response=self._on_response)
-        self.client.start()
-        self._dnd_synced = False
-        self.connect_btn.setEnabled(True)
-        self.account_status.setText(tr("starting, waiting for registration…"))
-        pid = self.baresip.proc.pid if self.baresip.proc else "?"
-        self._log(tr("baresip started, pid={pid}", pid=pid))
-        QTimer.singleShot(1000, self._check_baresip_alive)
+        else:
+            self._dnd_synced = False
+            self.connect_btn.setEnabled(True)
+            self.account_status.setText(
+                tr("starting, waiting for registration…"))
+            pid = self.baresip.proc.pid if self.baresip.proc else "?"
+            self._log(tr("baresip started, pid={pid}", pid=pid))
+            QTimer.singleShot(1000, self._check_baresip_alive)
+        if self._restart_pending:
+            self._restart_pending = False
+            self._do_restart()
 
     def _check_baresip_alive(self) -> None:
         if not self.baresip.alive:
@@ -2554,6 +2596,10 @@ class MainWindow(QMainWindow):
 
     def _tick(self) -> bool:
         self._tick_count += 1
+        if self._restarting:
+            # Идёт перезапуск baresip в фоновом потоке — не перетираем
+            # статус «restarting…» и не шлём команды в полуживой клиент.
+            return True
         if self.baresip.alive:
             status = self.baresip.registration_status()
             if status:

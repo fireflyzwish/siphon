@@ -1,6 +1,8 @@
 """Сценарий звонка: события baresip, кнопки, DTMF, перевод, история."""
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -393,6 +395,78 @@ class TestCallFlow(unittest.TestCase):
         self.assertEqual(w._calls, {})
         self.assertEqual(w._phase, "idle")
         self.assertFalse(w.hold_btn.isEnabled())
+
+    # ---------- асинхронный перезапуск ----------
+
+    def test_do_restart_is_non_blocking(self):
+        """_do_restart не должен вешать GUI-поток."""
+        w = self.w
+        w._restarting = False
+        w._restart_pending = False
+        orig_reset = w._reset_call_state
+        w._reset_call_state = lambda: None
+        gate = threading.Event()
+        entered = threading.Event()
+
+        def worker():
+            entered.set()
+            gate.wait(timeout=2)
+
+        orig_worker = w._restart_worker
+        w._restart_worker = worker
+        try:
+            t0 = time.monotonic()
+            w._do_restart()
+            elapsed = time.monotonic() - t0
+            self.assertLess(elapsed, 0.5,
+                            "_do_restart заблокировал GUI-поток")
+            self.assertTrue(w._restarting)
+            self.assertFalse(w.connect_btn.isEnabled())
+            self.assertTrue(entered.wait(timeout=2),
+                            "фоновый поток не запустился")
+        finally:
+            gate.set()
+            w._restart_worker = orig_worker
+            w._reset_call_state = orig_reset
+            w._restarting = False
+            w._restart_pending = False
+            w.connect_btn.setEnabled(True)
+
+    def test_do_restart_coalesces_when_busy(self):
+        w = self.w
+        w._restarting = True
+        w._restart_pending = False
+        try:
+            w._do_restart()  # не должен плодить второй поток
+            self.assertTrue(w._restart_pending)
+        finally:
+            w._restarting = False
+            w._restart_pending = False
+
+    def test_handle_restart_done_enables_connect(self):
+        w = self.w
+        w._restarting = True
+        w._restart_pending = False
+        w._closing = False
+        w.connect_btn.setEnabled(False)
+        w._check_baresip_alive = lambda: None
+        w._handle_restart_done(True, "")
+        self.assertFalse(w._restarting)
+        self.assertTrue(w.connect_btn.isEnabled())
+
+    def test_handle_restart_done_error_reports(self):
+        w = self.w
+        w._restarting = True
+        w._restart_pending = False
+        w._closing = False
+        w._status_manual = False
+        w.connect_btn.setEnabled(False)
+        w._handle_restart_done(False, "boom")
+        self.assertFalse(w._restarting)
+        self.assertTrue(w.connect_btn.isEnabled())
+        self.assertEqual(
+            w.account_status.text(),
+            appmod.i18n.tr("baresip not found or failed to start"))
 
 
 if __name__ == "__main__":
