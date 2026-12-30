@@ -8,9 +8,16 @@
 from __future__ import annotations
 
 import json
+import logging
 import socket
 import threading
 from typing import Any, Callable
+
+log = logging.getLogger(__name__)
+
+# Разумные пределы: netstring-фрейм и весь буфер приёма.
+MAX_FRAME = 4 * 1024 * 1024
+MAX_BUF = 8 * 1024 * 1024
 
 
 class CtrlError(Exception):
@@ -50,8 +57,13 @@ class CtrlClient:
 
     def start(self) -> None:
         """Поднимает фоновый поток чтения. Соединение устанавливается в нём."""
-        if self._thread is not None:
+        if self._thread is not None and self._thread.is_alive():
             return
+        # Старый поток мог остаться после таймаута join в stop() — если
+        # он уже мёртв, обнуляем ссылку и стартуем новый; если жив,
+        # не плодим второй поток поверх того же сокета/буфера.
+        self._thread = None
+        self._buf.clear()
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="ctrl-client", daemon=True)
         self._thread.start()
@@ -131,6 +143,10 @@ class CtrlClient:
             if not data:
                 return
             self._buf.extend(data)
+            if len(self._buf) > MAX_BUF:
+                # Мусорный/бесконечный поток без валидных фреймов —
+                # не даём буферу расти без предела.
+                self._buf.clear()
             for payload in self._drain_frames():
                 self._dispatch(payload)
 
@@ -145,12 +161,20 @@ class CtrlClient:
             except ValueError:
                 del self._buf[:colon + 1]
                 continue
+            if length < 0 or length > MAX_FRAME:
+                # битая длина — ресинхронизируемся
+                del self._buf[:colon + 1]
+                continue
             start = colon + 1
             end = start + length
             if len(self._buf) < end + 1:
                 return
+            if self._buf[end:end + 1] != b",":
+                # Запятая-терминатор netstring отсутствует — фрейм
+                # битый, иначе разберём мусор как валидный payload.
+                del self._buf[:colon + 1]
+                continue
             payload = bytes(self._buf[start:end])
-            # после полезной нагрузки должен идти разделитель ','
             del self._buf[:end + 1]
             yield payload
 
@@ -167,11 +191,11 @@ class CtrlClient:
                 try:
                     cb(msg)
                 except Exception:
-                    pass
+                    log.exception("event callback failed")
         elif msg.get("response"):
             cb = self.on_response
             if cb:
                 try:
                     cb(msg)
                 except Exception:
-                    pass
+                    log.exception("response callback failed")

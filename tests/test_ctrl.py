@@ -1,6 +1,7 @@
 """Транспорт ctrl baresip: netstring + JSON."""
 import json
 import sys
+import threading
 import unittest
 from pathlib import Path
 
@@ -64,6 +65,45 @@ class TestCtrlClient(unittest.TestCase):
         c = CtrlClient()
         c.stop()
         c.stop()
+
+    def _drain(self, buf: bytes) -> list[bytes]:
+        c = CtrlClient()
+        c._buf.extend(buf)
+        return list(c._drain_frames())
+
+    def test_drain_parses_valid_frames(self):
+        self.assertEqual(self._drain(b"3:abc,3:def,"), [b"abc", b"def"])
+
+    def test_frame_without_comma_is_rejected(self):
+        # '3:abcX' — нет запятой-терминатора netstring
+        self.assertEqual(self._drain(b"3:abcX"), [])
+
+    def test_absurd_length_is_rejected(self):
+        self.assertEqual(self._drain(b"999999999:abc,"), [])
+
+    def test_json_payload_parsed_after_valid_frame(self):
+        frame = encode_netstring(json.dumps({"event": True}).encode())
+        self.assertEqual(self._drain(frame), [json.dumps({"event": True}).encode()])
+
+    def test_callback_exception_is_logged(self):
+        c = CtrlClient(on_event=lambda m: (_ for _ in ()).throw(RuntimeError("boom")))
+        payload = json.dumps({"event": True, "type": "X"}).encode()
+        with self.assertLogs("ctrl_client", level="ERROR") as cm:
+            c._dispatch(payload)
+        self.assertIn("event callback failed", "\n".join(cm.output))
+
+    def test_start_replaces_dead_thread(self):
+        c = CtrlClient()
+        fake = threading.Thread(target=lambda: None)
+        fake.start()
+        fake.join()  # уже мёртвый поток
+        c._thread = fake
+        try:
+            c.start()
+            self.assertIsNot(c._thread, fake,
+                             "мёртвый поток должен быть заменён новым")
+        finally:
+            c.stop()
 
 
 if __name__ == "__main__":
