@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import conftest_path  # noqa: F401
@@ -170,6 +171,18 @@ class TestCloseActive(unittest.TestCase):
         self.log.close_active(recording="/tmp/rec.wav")
         self.assertEqual(self.log.load(), [])
         self.assertEqual(self.log._active, {})
+
+    def test_duration_uses_monotonic_clock(self):
+        """Длительность считается по монотонным часам, не по wall-clock."""
+        with mock.patch("calllog.time.monotonic", side_effect=[100.0, 105.0]):
+            self.log.on_event({"type": "CALL_OUTGOING", "id": "m",
+                               "class": "call", "peeruri": "sip:101@x"})
+            self.log.on_event({"type": "CALL_ESTABLISHED", "id": "m",
+                               "class": "call", "peeruri": "sip:101@x"})
+            self.log.on_event({"type": "CALL_CLOSED", "id": "m",
+                               "class": "call", "peeruri": "sip:101@x"})
+        rows = self.log.load()
+        self.assertEqual(int(rows[-1]["duration"]), 5)
 
 
 if __name__ == "__main__":

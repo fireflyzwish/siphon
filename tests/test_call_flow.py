@@ -201,6 +201,24 @@ class TestCallFlow(unittest.TestCase):
         self.assertEqual(w.transfer_entry.text(), "sip:102@h",
                          "transfer не должен очищать поле при сбое")
 
+    def test_call_event_survives_calllog_write_error(self):
+        """Сбой записи истории (OSError) не ломает обработку звонка/UI."""
+        w = self.w
+        orig = w.calllog.on_event
+
+        def boom(*_a, **_k):
+            raise OSError("disk full")
+
+        w.calllog.on_event = boom
+        try:
+            w._handle_event({"type": "CALL_INCOMING", "class": "call",
+                             "id": "e1", "peeruri": "sip:101@h"})
+            self.assertEqual(w._phase, "incoming")
+        finally:
+            w.calllog.on_event = orig
+            w._incoming_peer = None
+            w._set_call_phase("idle")
+
     def test_transfer_flow_and_events(self):
         w = self.w
         w._handle_event({"type": "CALL_ESTABLISHED", "class": "call",

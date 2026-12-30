@@ -166,6 +166,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "baresip failed to start": "ошибка запуска baresip",
         "waiting for baresip…": "ожидание baresip…",
         "enter login and domain": "введите логин и домен",
+        "error writing call history: {exc}": (
+            "ошибка записи истории звонков: {exc}"
+        ),
         "nothing to delete": "нечего удалять",
         "already not in list": "уже не в списке",
         "account removed": "аккаунт удалён",
@@ -428,6 +431,9 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "baresip failed to start": "errore di avvio di baresip",
         "waiting for baresip…": "in attesa di baresip…",
         "enter login and domain": "inserisci login e dominio",
+        "error writing call history: {exc}": (
+            "errore di scrittura della cronologia chiamate: {exc}"
+        ),
         "nothing to delete": "niente da eliminare",
         "already not in list": "già assente dall'elenco",
         "account removed": "account eliminato",

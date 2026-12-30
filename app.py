@@ -2296,8 +2296,13 @@ class MainWindow(QMainWindow):
                 "CALL_INCOMING", "CALL_OUTGOING", "CALL_RINGING",
                 "CALL_PROGRESS", "CALL_ESTABLISHED", "CALL_ANSWERED",
                 "CALL_CLOSED")):
-            self.calllog.on_event(msg, recording)
-            self._load_history()
+            try:
+                self.calllog.on_event(msg, recording)
+                self._load_history()
+            except OSError as exc:
+                # Сбой записи CSV (диск полон/права) не должен ломать
+                # обработку события звонка и обновление UI.
+                self._log(tr("error writing call history: {exc}", exc=exc))
 
         peer = self._short_number(msg.get("peeruri", ""))
         if etype == "CALL_INCOMING":

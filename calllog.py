@@ -79,11 +79,11 @@ class CallLog:
         когда CALL_CLOSED уже не придёт, и звонок иначе терял и запись,
         и длительность.
         """
-        now = time.time()
+        now = time.monotonic()
         pending = list(self._active.items())
         self._active.clear()
         for _cid, rec in pending:
-            started = rec.get("established")
+            started = rec.get("established_mono")
             duration = int(max(0, now - started)) if started else 0
             self._append({
                 "timestamp": time.strftime(
@@ -125,7 +125,7 @@ class CallLog:
             # он не может быть «входящим отвеченным».
             rec["status"] = "answered" if rec["direction"] == "incoming" else "outgoing"
             rec["peer"] = rec.get("peer") or peer
-            rec["established"] = time.time()
+            rec["established_mono"] = time.monotonic()
         elif etype == "CALL_CLOSED" and cid:
             rec = self._active.pop(cid, None)
             if rec is None:
@@ -147,8 +147,8 @@ class CallLog:
             if rec["status"] == "missed" and "Connection reset by user" in reason:
                 # входящий, который мы отклонили, остаётся missed
                 pass
-            started = rec.get("established")
-            duration = int(max(0, time.time() - started)) if started else 0
+            started = rec.get("established_mono")
+            duration = int(max(0, time.monotonic() - started)) if started else 0
             self._append({
                 "timestamp": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(rec["ts"])),
                 "direction": rec["direction"],
