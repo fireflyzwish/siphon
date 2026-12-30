@@ -379,6 +379,34 @@ class TestCredentialsLocked(unittest.TestCase):
         finally:
             builtins.__import__ = real_import
 
+    def test_failed_backend_is_retried(self):
+        """Неудача backend'а не кэшируется навсегда."""
+        calls = []
+        self.creds._secret_service_unlocked = lambda: (calls.append(1), False)[1]
+        self.creds.reset_cache()
+        self.assertFalse(self.creds.available())
+        self.assertFalse(self.creds.available())
+        self.assertGreaterEqual(len(calls), 2,
+                                "неудачу backend'а не должны кэшировать навсегда")
+
+    def test_save_empty_returns_false_on_delete_failure(self):
+        class FakeKr:
+            def delete_password(self, _service, _account):
+                raise RuntimeError("dbus boom")
+        self.creds._backend = FakeKr()
+        self.creds._secret_service_unlocked = lambda: True
+        self.assertFalse(self.creds.save_password("01@h", ""))
+
+    def test_save_empty_true_when_entry_missing(self):
+        import keyring.errors as kerr
+
+        class FakeKr:
+            def delete_password(self, _service, _account):
+                raise kerr.PasswordDeleteError("no entry")
+        self.creds._backend = FakeKr()
+        self.creds._secret_service_unlocked = lambda: True
+        self.assertTrue(self.creds.save_password("01@h", ""))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,7 +15,6 @@ from __future__ import annotations
 SERVICE = "Siphon"
 
 _backend = None
-_backend_ready = False
 
 
 def _secret_service_unlocked() -> bool:
@@ -47,11 +46,15 @@ def _secret_service_unlocked() -> bool:
 
 
 def _get_backend():
-    global _backend, _backend_ready
-    if _backend_ready:
+    """Возвращает backend Secret Service или None.
+
+    Неудачу не кэшируем: коллекция может быть разблокирована позже, и
+    приложение должно переключиться на keyring, а не сидеть вечно на
+    plaintext-файле. Кэшируется только успешно выбранный backend.
+    """
+    global _backend
+    if _backend is not None:
         return _backend
-    _backend_ready = True
-    _backend = None
     try:
         import keyring
         from keyring.backends.SecretService import Keyring as SecretKeyring
@@ -76,9 +79,8 @@ def _get_backend():
 
 def reset_cache() -> None:
     """Сбрасывает кэш выбранного backend'а (используется в тестах)."""
-    global _backend, _backend_ready
+    global _backend
     _backend = None
-    _backend_ready = False
 
 
 def available() -> bool:
@@ -105,8 +107,15 @@ def save_password(account: str, password: str) -> bool:
         else:
             try:
                 kr.delete_password(SERVICE, account)
-            except Exception:
-                pass
+            except Exception as exc:
+                # Записи нет — цель (пароля нет) уже достигнута.
+                # Любой другой сбой удаления — честный False.
+                try:
+                    from keyring.errors import PasswordDeleteError
+                except Exception:
+                    PasswordDeleteError = ()  # type: ignore
+                if not isinstance(exc, PasswordDeleteError):
+                    return False
         return True
     except Exception:
         return False
