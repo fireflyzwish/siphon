@@ -1,0 +1,112 @@
+"""Контакты: ручной статус не должен трогать флаг BLF-подписки."""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from PyQt6.QtWidgets import QApplication
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import conftest_path  # noqa: F401
+
+import app as appmod
+import baresip_config as bc
+
+
+def _pump():
+    app = QApplication.instance()
+    for _ in range(5):
+        app.processEvents()
+
+
+class TestContactStatus(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.win = appmod.MainWindow()
+        cls.win.show()
+        _pump()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.win._cleanup()
+        cls.win.close()
+
+    def setUp(self):
+        w = self.win
+        self.w = w
+        self._saved = dict(w.settings.data)
+        w.settings.data.update({
+            "domain": "127.0.0.1",
+            "user": "01",
+            "display_name": "Тест",
+            "outbound": "sip:127.0.0.1:5060",
+        })
+        w._presence = {}
+        w._sent = []
+        w._send = lambda *a, **k: w._sent.append(a)
+        self.configured = []
+        w._configure_baresip = lambda: self.configured.append(True) or True
+
+    def tearDown(self):
+        w = self.w
+        w.settings.data.clear()
+        w.settings.data.update(self._saved)
+        w._presence = {}
+
+    def test_status_keeps_blf_flag(self):
+        """Offline не снимает BLF, Online не навязывает подписку."""
+        contacts = [
+            {"name": "Alice", "number": "101", "presence": True},
+            {"name": "Bob", "number": "102", "presence": False},
+        ]
+        with mock.patch.object(appmod, "load_contacts", return_value=contacts), \
+                mock.patch.object(appmod, "save_contacts") as saved:
+            self.w._set_contact_status("101", "offline")
+            self.w._set_contact_status("102", "online")
+        by_num = {c["number"]: c for c in saved.call_args[0][0]}
+        self.assertIs(by_num["101"]["presence"], True,
+                      "Offline сняла BLF-подписку")
+        self.assertEqual(by_num["101"]["status"], "offline")
+        self.assertIs(by_num["102"]["presence"], False,
+                      "Online навязала BLF-подписку")
+        self.assertEqual(by_num["102"]["status"], "online")
+        self.assertEqual(self.configured, [True, True],
+                         "конфигурация baresip не обновилась")
+
+    def test_blf_param_still_written_after_status_change(self):
+        """После смены статуса ;presence=p2p по-прежнему в конфиге."""
+        tmp = Path(tempfile.mkdtemp())
+        contacts = [{"name": "Alice", "number": "101",
+                     "presence": True, "status": "offline"}]
+        p = bc.write_contacts(tmp, contacts, domain="127.0.0.1")
+        self.assertIn("<sip:101@127.0.0.1>;presence=p2p",
+                      p.read_text(encoding="utf-8"))
+
+    def test_manual_status_used_without_live_presence(self):
+        """Ручной статус виден, пока живого presence нет."""
+        contacts = [{"name": "Alice", "number": "101",
+                     "presence": False, "status": "busy"}]
+        with mock.patch.object(appmod, "load_contacts", return_value=contacts):
+            self.w._refresh_contacts()
+        self.assertEqual(self.w.cont_table.item(0, 2).text(),
+                         appmod.status_label("busy"))
+
+    def test_live_presence_wins_over_manual_status(self):
+        """Живое presence важнее ручного фолбэка (гаджет BLF)."""
+        contacts = [{"name": "Alice", "number": "101",
+                     "presence": True, "status": "offline"}]
+        self.w._presence = {"sip:101@127.0.0.1:5060": "online"}
+        try:
+            with mock.patch.object(appmod, "load_contacts", return_value=contacts):
+                self.w._refresh_contacts()
+            self.assertEqual(self.w.cont_table.item(0, 2).text(),
+                             appmod.status_label("online"))
+        finally:
+            self.w._presence = {}
+            with mock.patch.object(appmod, "load_contacts", return_value=contacts):
+                self.w._refresh_contacts()
+
+
+if __name__ == "__main__":
+    unittest.main()

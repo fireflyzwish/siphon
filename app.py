@@ -1379,7 +1379,14 @@ class MainWindow(QMainWindow):
         items = load_contacts()
         for c in items:
             if c.get("number") == number:
-                c["presence"] = (status == "online")
+                # `presence` — флаг BLF-подписки (см. ContactDialog
+                # «Show status (BLF)» и write_contacts: ";presence=p2p"),
+                # а не текущее состояние. Раньше сюда записывали
+                # (status == "online"), и смена статуса на «Offline»
+                # молча снимала BLF-подписку, а «Online» — навязывала
+                # её контактам, где она не нужна.
+                # Статус держим отдельно: он используется как фолбэк,
+                # пока нет живого presence (см. _refresh_contacts).
                 c["status"] = status
         self._forget_presence(number)
         self._save_contacts_file(items)
