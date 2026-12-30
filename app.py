@@ -1832,11 +1832,16 @@ class MainWindow(QMainWindow):
 
     def _reset_call_state(self) -> None:
         """Сбрасывает состояние звонка при остановке/перезапуске baresip."""
+        # Сначала фиксируем запись и закрываем открытые звонки в журнале:
+        # CALL_CLOSED после перезапуска уже не придёт, а раньше звонок
+        # терял и путь записи, и длительность.
+        recording = None
         if self.recorder.active or getattr(self.recorder, "current_path", None):
-            self.recorder.stop()
+            p = self.recorder.stop()
+            recording = str(p) if p else None
         self._last_recording = None
         self._calls = {}
-        self.calllog.reset_active()
+        self.calllog.close_active(recording=recording)
         self._incoming_peer = None
         self._pending_dtmf = ""
         self._held = False

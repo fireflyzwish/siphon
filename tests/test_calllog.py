@@ -134,5 +134,43 @@ class TestDuration(unittest.TestCase):
         self.assertEqual(CallLog.format_duration("abc"), "")
 
 
+class TestCloseActive(unittest.TestCase):
+    """close_active дописывает открытые звонки, не теряя запись и длительность."""
+
+    def setUp(self):
+        self.path = Path(tempfile.mkdtemp()) / "calllog.csv"
+        self.log = CallLog(path=self.path)
+
+    def _ev(self, etype, cid):
+        return {"type": etype, "id": cid, "class": "call",
+                "peeruri": "sip:101@x"}
+
+    def test_close_active_writes_row_with_recording(self):
+        self.log.on_event(self._ev("CALL_OUTGOING", "x"))
+        self.log.on_event(self._ev("CALL_ESTABLISHED", "x"))
+        self.log.close_active(recording="/tmp/rec.wav")
+        rows = self.log.load()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[-1]["direction"], "outgoing")
+        self.assertEqual(rows[-1]["status"], "outgoing")
+        self.assertEqual(rows[-1]["recording"], "/tmp/rec.wav")
+        self.assertGreaterEqual(int(rows[-1]["duration"]), 0)
+        self.assertEqual(self.log._active, {})
+
+    def test_close_active_incoming_answered(self):
+        self.log.on_event(self._ev("CALL_INCOMING", "y"))
+        self.log.on_event(self._ev("CALL_ESTABLISHED", "y"))
+        self.log.close_active()
+        rows = self.log.load()
+        self.assertEqual(rows[-1]["direction"], "incoming")
+        self.assertEqual(rows[-1]["status"], "answered")
+        self.assertEqual(rows[-1]["recording"], "")
+
+    def test_close_active_without_history_is_noop(self):
+        self.log.close_active(recording="/tmp/rec.wav")
+        self.assertEqual(self.log.load(), [])
+        self.assertEqual(self.log._active, {})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -225,6 +225,24 @@ class TestCallFlow(unittest.TestCase):
         self.assertTrue(w.call_state.isHidden())
         self.assertFalse(w.hold_btn.isEnabled())
 
+    def test_restart_reset_logs_call_with_recording(self):
+        """Перезапуск не теряет звонок: строка в журнале с записью и длительностью."""
+        w = self.w
+        w._handle_event({"type": "CALL_OUTGOING", "class": "call",
+                         "id": "c9",
+                         "peeruri": "sip:101@127.0.0.1:5060"})
+        w._handle_event({"type": "CALL_ESTABLISHED", "class": "call",
+                         "id": "c9",
+                         "peeruri": "sip:101@127.0.0.1:5060"})
+        w._reset_call_state()
+        rows = w.calllog.load()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["peer"], "101")
+        self.assertEqual(rows[0]["direction"], "outgoing")
+        self.assertTrue(rows[0]["recording"].endswith("rec.wav"),
+                        "путь записи потерялся при перезапуске")
+        self.assertGreaterEqual(int(rows[0]["duration"]), 0)
+
     def test_transfer_panel_closes_when_call_ends(self):
         w = self.w
         w._handle_event({"type": "CALL_ESTABLISHED", "class": "call",

@@ -70,6 +70,31 @@ class CallLog:
         """Сбрасывает незавершённые звонки (например, при перезапуске baresip)."""
         self._active.clear()
 
+    def close_active(self, recording: str | None = None) -> None:
+        """Закрывает все открытые звонки, дописав их в журнал.
+
+        В отличие от `reset_active` не отбрасывает бесследно: каждый
+        неотвеченный/активный звонок получает строку с длительностью
+        и путём записи. Используется при перезапуске/остановке baresip,
+        когда CALL_CLOSED уже не придёт, и звонок иначе терял и запись,
+        и длительность.
+        """
+        now = time.time()
+        pending = list(self._active.items())
+        self._active.clear()
+        for _cid, rec in pending:
+            started = rec.get("established")
+            duration = int(max(0, now - started)) if started else 0
+            self._append({
+                "timestamp": time.strftime(
+                    "%Y-%m-%d %H:%M:%S", time.localtime(rec["ts"])),
+                "direction": rec.get("direction", "outgoing"),
+                "peer": rec.get("peer", ""),
+                "status": rec.get("status", "failed"),
+                "recording": recording or "",
+                "duration": duration,
+            })
+
     def on_event(self, event: dict, recording: str | None = None) -> None:
         """Обновляет журнал по событию baresip."""
         etype = event.get("type", "")
