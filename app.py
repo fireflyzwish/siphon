@@ -459,8 +459,13 @@ class Baresip:
                 try:
                     self.proc.wait(timeout=1)
                 except subprocess.TimeoutExpired:
+                    # Не дождались и после SIGKILL: ручку не обнуляем,
+                    # иначе живой baresip станет сиротой без handle
+                    # (и будет держать ctrl-порт).
                     pass
-        self.proc = None
+        # Обнуляем только мёртвый процесс; живого не теряем.
+        if not self.proc or self.proc.poll() is not None:
+            self.proc = None
         self._reg_cache_key = None
         self._reg_cache = None
 
