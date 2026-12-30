@@ -125,5 +125,36 @@ class TestEscape(unittest.TestCase):
         self.assertEqual(bc._escape("abc"), "abc")
 
 
+class TestConfigHardening(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+
+    def test_bad_ports_fall_back(self):
+        p = bc.write_config(self.tmp, ctrl_port="x\nmodule evil", sip_port=-5)
+        text = p.read_text(encoding="utf-8")
+        self.assertIn("127.0.0.1:4444", text)
+        self.assertIn("0.0.0.0:5070", text)
+        self.assertNotIn("module evil", text)
+
+    def test_atomic_write_leaves_no_tmp(self):
+        bc.write_config(self.tmp)
+        leftovers = [p for p in self.tmp.iterdir() if p.suffix == ".tmp"]
+        self.assertEqual(leftovers, [])
+
+    def test_accounts_file_0600(self):
+        import stat
+        p = bc.write_accounts(self.tmp, [{
+            "display_name": "A", "user": "01", "domain": "h", "password": "p",
+        }])
+        self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o600)
+
+    def test_contacts_file_0600(self):
+        import stat
+        p = bc.write_contacts(self.tmp, [{
+            "name": "A", "number": "101", "presence": True,
+        }], domain="h")
+        self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o600)
+
+
 if __name__ == "__main__":
     unittest.main()

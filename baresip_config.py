@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import tempfile
 from pathlib import Path
 
 MODULE_PATH = "/usr/lib/baresip/modules"
@@ -89,6 +90,36 @@ def _audio_value(value: str | None, fallback: str = "alsa,default") -> str:
     return v
 
 
+def _port(value, fallback: int) -> int:
+    """Приводит порт к диапазону 1..65535, иначе fallback (не даём
+    подставить произвольный текст в строку config)."""
+    try:
+        p = int(value)
+    except (TypeError, ValueError):
+        return fallback
+    return p if 1 <= p <= 65535 else fallback
+
+
+def _atomic_write(path: Path, data: str, mode: int = 0o600) -> None:
+    """Атомарно пишет текст в path (уникальный tmp + os.replace), права mode."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def write_config(run_dir: Path, ctrl_port: int = 4444,
                  audio_source: str | None = None,
                  audio_player: str | None = None,
@@ -96,6 +127,8 @@ def write_config(run_dir: Path, ctrl_port: int = 4444,
                  sip_port: int = 5070,
                  audio_path: str | Path | None = None) -> Path:
     """Пишет baresip config в run_dir. Возвращает путь к файлу."""
+    ctrl_port = _port(ctrl_port, 4444)
+    sip_port = _port(sip_port, 5070)
     run_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     os.chmod(run_dir, 0o700)
     src = _audio_value(audio_source)
@@ -134,7 +167,7 @@ def write_config(run_dir: Path, ctrl_port: int = 4444,
         pulse_module=pulse,
     )
     path = run_dir / "config"
-    path.write_text(cfg, encoding="utf-8")
+    _atomic_write(path, cfg, 0o600)
     return path
 
 
@@ -202,10 +235,7 @@ def write_accounts(run_dir: Path, accounts: list[dict]) -> Path:
 
     path = run_dir / "accounts"
     # Файл содержит пароли в открытом виде — доступ только владельцу
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write("".join(lines))
-    os.chmod(path, 0o600)
+    _atomic_write(path, "".join(lines), 0o600)
     return path
 
 
@@ -241,10 +271,7 @@ def write_contacts(run_dir: Path, contacts: list[dict], domain: str = "",
         prm = ";presence=p2p" if (blf and c.get("presence")) else ""
         lines.append(f'"{name}" <{scheme}:{aor}>{prm}\n')
     path = run_dir / "contacts"
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write("".join(lines))
-    os.chmod(path, 0o600)
+    _atomic_write(path, "".join(lines), 0o600)
     return path
 
 
