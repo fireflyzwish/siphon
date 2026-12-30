@@ -82,11 +82,28 @@ class Recorder:
 
     @staticmethod
     def _run(cmd: list[str], timeout: float = 3.0) -> str:
+        """Запускает команду; возвращает только stdout при успехе (rc == 0).
+
+        Раньше возвращалось stdout + stderr без проверки кода возврата —
+        текст ошибки pactl мог попасть в «имя» sink. При ошибке/таймауте
+        возвращаем пустую строку.
+        """
         try:
             p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-            return p.stdout + p.stderr
         except (OSError, subprocess.TimeoutExpired):
             return ""
+        if p.returncode != 0:
+            return ""
+        return p.stdout
+
+    @staticmethod
+    def _short_name(line: str) -> str:
+        """Имя из строки `pactl list short ...` (2-е поле по табуляции/пробелам)."""
+        parts = line.split("\t")
+        if len(parts) > 1:
+            return parts[1].strip()
+        fields = line.split()
+        return fields[1] if len(fields) > 1 else ""
 
     def available(self) -> bool:
         return bool(self._run(["which", "pw-record"]).strip())
@@ -130,14 +147,17 @@ class Recorder:
           pw-record --target SiphonRecSink.monitor
         """
         sinks = self._run(["pactl", "list", "short", "sinks"])
-        sink_exists = any("SiphonRecSink" in line for line in sinks.splitlines())
+        sink_exists = any(self._short_name(line) == "SiphonRecSink"
+                          for line in sinks.splitlines())
         if not sink_exists:
             # Создаём null-sink, в который сводим оба потока
-            r = self._run(["pactl", "load-module", "module-null-sink",
-                           "sink_name=SiphonRecSink",
-                           "sink_properties=device.description=Siphon_Recording_Mix"])
-            if ("Failure" in r and "SiphonRecSink" not in
-                    self._run(["pactl", "list", "short", "sinks"])):
+            self._run(["pactl", "load-module", "module-null-sink",
+                       "sink_name=SiphonRecSink",
+                       "sink_properties=device.description=Siphon_Recording_Mix"])
+            sinks = self._run(["pactl", "list", "short", "sinks"])
+            sink_exists = any(self._short_name(line) == "SiphonRecSink"
+                              for line in sinks.splitlines())
+            if not sink_exists:
                 return None
 
         sink = self._default_sink()

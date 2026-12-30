@@ -1,4 +1,5 @@
 """Запись звонков: повторная запись и пустые файлы."""
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -121,6 +122,26 @@ class TestRecorderMixLoopbacks(unittest.TestCase):
         result = rec.stop()
         self.assertEqual(result, path)
         self.assertTrue(path.exists())
+
+    def test_run_ignores_stderr_and_nonzero_rc(self):
+        def fake_run(cmd, **kw):
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="Failure: boom")
+        with mock.patch.object(recmod.subprocess, "run", fake_run):
+            self.assertEqual(Recorder._run(["pactl", "x"]), "")
+
+    def test_run_returns_stdout_only_on_success(self):
+        def fake_run(cmd, **kw):
+            return subprocess.CompletedProcess(cmd, 0, stdout="ok\n", stderr="warn\n")
+        with mock.patch.object(recmod.subprocess, "run", fake_run):
+            self.assertEqual(Recorder._run(["pactl", "x"]), "ok\n")
+
+    def test_short_name_matches_exactly(self):
+        self.assertEqual(Recorder._short_name("62\tSiphonRecSink\tsink"),
+                         "SiphonRecSink")
+        self.assertEqual(Recorder._short_name("62 SiphonRecSink sink"),
+                         "SiphonRecSink")
+        self.assertNotEqual(Recorder._short_name("62\tSiphonRecSink2\tsink"),
+                            "SiphonRecSink")
 
 
 if __name__ == "__main__":
