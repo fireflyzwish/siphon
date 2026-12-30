@@ -305,6 +305,20 @@ class TestCallFlow(unittest.TestCase):
         w._on_transfer_clicked()
         self.assertEqual(w._sent, [])
 
+    def test_fill_transfer_contacts_keeps_selection(self):
+        """Обновление списка контактов не сбрасывает выбор в transfer-combo."""
+        w = self.w
+        items = [{"name": "Alice", "number": "101"},
+                 {"name": "Bob", "number": "102"}]
+        w._fill_transfer_contacts(items)
+        idx = w.transfer_combo.findData("102")
+        self.assertGreaterEqual(idx, 0)
+        w.transfer_combo.blockSignals(True)
+        w.transfer_combo.setCurrentIndex(idx)
+        w.transfer_combo.blockSignals(False)
+        w._fill_transfer_contacts(items)
+        self.assertEqual(w.transfer_combo.currentData(), "102")
+
     def test_call_closed_stops_recording_and_logs_history(self):
         w = self.w
         w._handle_event({"type": "CALL_OUTGOING", "class": "call",

@@ -1329,6 +1329,9 @@ class MainWindow(QMainWindow):
             return
         if items is None:
             items = load_contacts()
+        # Сохраняем выбор: _refresh_contacts зовёт нас на каждое обновление
+        # и не должен сбрасывать выбранный контакт в «Contacts…».
+        prev = self.transfer_combo.currentData()
         blocked = self.transfer_combo.blockSignals(True)
         try:
             self.transfer_combo.clear()
@@ -1341,7 +1344,8 @@ class MainWindow(QMainWindow):
                 seen.add(num)
                 name = c.get("name") or num
                 self.transfer_combo.addItem(f"{name} ({num})", num)
-            self.transfer_combo.setCurrentIndex(0)
+            idx = self.transfer_combo.findData(prev) if prev else 0
+            self.transfer_combo.setCurrentIndex(idx if idx >= 0 else 0)
         finally:
             self.transfer_combo.blockSignals(blocked)
 
