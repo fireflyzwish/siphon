@@ -166,6 +166,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "baresip failed to start": "ошибка запуска baresip",
         "waiting for baresip…": "ожидание baresip…",
         "enter login and domain": "введите логин и домен",
+        "no contacts yet — add one with +": (
+            "контактов пока нет — добавьте кнопкой +"
+        ),
+        "nothing found": "ничего не найдено",
+        "call history is empty": "история звонков пуста",
         "error writing call history: {exc}": (
             "ошибка записи истории звонков: {exc}"
         ),
@@ -431,6 +436,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         "baresip failed to start": "errore di avvio di baresip",
         "waiting for baresip…": "in attesa di baresip…",
         "enter login and domain": "inserisci login e dominio",
+        "no contacts yet — add one with +": (
+            "nessun contatto — aggiungine uno con +"
+        ),
+        "nothing found": "nessun risultato",
+        "call history is empty": "cronologia chiamate vuota",
         "error writing call history: {exc}": (
             "errore di scrittura della cronologia chiamate: {exc}"
         ),

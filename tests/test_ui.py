@@ -314,5 +314,114 @@ class TestLogWindow(unittest.TestCase):
             win.deleteLater()
 
 
+class TestUxPolish(unittest.TestCase):
+    """Мелочи UX: пустые состояния, доступность кнопок, подсветка вкладок."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.win = appmod.MainWindow()
+        cls.win.show()
+        _pump()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.win._cleanup()
+        cls.win.close()
+
+    def test_contacts_empty_state(self):
+        from unittest import mock
+        w = self.win
+        with mock.patch.object(appmod, "load_contacts", return_value=[]):
+            w._refresh_contacts()
+        lbl = w.cont_table._empty_label
+        self.assertFalse(lbl.isHidden(), "пустые контакты без заглушки")
+        self.assertIn("контактов пока нет", lbl.text().lower())
+        contacts = [{"name": "Alice", "number": "101", "presence": False}]
+        with mock.patch.object(appmod, "load_contacts", return_value=contacts):
+            w._refresh_contacts()
+        self.assertTrue(lbl.isHidden(),
+                        "заглушка должна скрыться при контактах")
+        w.cont_search.setText("999")
+        _pump()
+        self.assertFalse(lbl.isHidden())
+        self.assertIn("ничего не найдено", lbl.text().lower())
+        w.cont_search.setText("")
+        _pump()
+        w.cont_search.setText("")
+        with mock.patch.object(appmod, "load_contacts", return_value=[]):
+            w._refresh_contacts()
+
+    def test_contact_actions_disabled_without_selection(self):
+        from unittest import mock
+        w = self.win
+        contacts = [{"name": "Alice", "number": "101", "presence": False}]
+        w._selected_contact = None
+        with mock.patch.object(appmod, "load_contacts", return_value=contacts):
+            w._refresh_contacts()
+        self.assertFalse(w.cont_edit.isEnabled())
+        self.assertFalse(w.cont_del.isEnabled())
+        w.cont_table.selectRow(0)
+        _pump()
+        self.assertTrue(w.cont_edit.isEnabled())
+        self.assertTrue(w.cont_del.isEnabled())
+        w.cont_table.clearSelection()
+        _pump()
+        self.assertFalse(w.cont_edit.isEnabled())
+
+    def test_history_empty_state_and_actions(self):
+        import tempfile
+        from calllog import CallLog
+        w = self.win
+        empty_path = Path(tempfile.mkdtemp()) / "calllog.csv"
+        orig = w.calllog
+        w.calllog = CallLog(path=empty_path)
+        try:
+            w._load_history()
+            lbl = w.hist_table._empty_label
+            self.assertFalse(lbl.isHidden())
+            self.assertIn("пуста", lbl.text().lower())
+            self.assertFalse(w.redial_btn.isEnabled())
+            self.assertFalse(w.open_rec_btn.isEnabled())
+            w.calllog.on_event({"type": "CALL_OUTGOING", "id": "u1",
+                                "class": "call",
+                                "peeruri": "sip:101@h"})
+            w.calllog.on_event({"type": "CALL_CLOSED", "id": "u1",
+                                "class": "call",
+                                "peeruri": "sip:101@h"})
+            w._load_history()
+            self.assertTrue(lbl.isHidden())
+            w.hist_table.selectRow(0)
+            _pump()
+            self.assertTrue(w.redial_btn.isEnabled())
+            self.assertTrue(w.open_rec_btn.isEnabled())
+        finally:
+            w.calllog = orig
+            w._load_history()
+
+    def test_settings_default_button_is_connect(self):
+        self.assertTrue(self.win.connect_btn.isDefault())
+
+    def test_tab_icon_recolors_on_switch(self):
+        w = self.win
+        calls = []
+        orig = appmod.icons.icon
+
+        def fake(name, color=None, *a, **k):
+            calls.append((name, color))
+            return orig(name, color, *a, **k)
+
+        w.tabs.setCurrentIndex(0)
+        _pump()
+        appmod.icons.icon = fake
+        try:
+            calls.clear()
+            w.tabs.setCurrentIndex(1)
+            _pump()
+        finally:
+            appmod.icons.icon = orig
+        self.assertIn(("contacts", w._c["text"]), calls)
+        self.assertIn(("keypad", w._c["muted"]), calls)
+
+
 if __name__ == "__main__":
     unittest.main()

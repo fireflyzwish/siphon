@@ -75,6 +75,11 @@ QLabel#mutedLabel {{
     color: {c['muted']};
     font-size: 12px;
 }}
+QLabel#emptyLabel {{
+    color: {c['muted']};
+    font-size: 13px;
+    padding: 24px;
+}}
 QLabel#sectionTitle {{
     color: {c['muted']};
     font-size: 11px;

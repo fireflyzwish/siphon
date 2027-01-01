@@ -628,6 +628,18 @@ class MainWindow(QMainWindow):
         )
         self.tabs.setCurrentIndex(0)
         root.addWidget(self.tabs, 1)
+        self._tab_icons = ["keypad", "contacts", "history"]
+        self.tabs.currentChanged.connect(self._on_tab_changed)
+        self._on_tab_changed(self.tabs.currentIndex())
+
+    def _on_tab_changed(self, index: int) -> None:
+        """Иконка активной вкладки ярче, остальные приглушены."""
+        names = getattr(self, "_tab_icons", None)
+        if not names or index < 0 or index >= len(names):
+            return
+        for i, name in enumerate(names):
+            color = self._c["text"] if i == index else self._c["muted"]
+            self.tabs.setTabIcon(i, icons.icon(name, color))
 
     def _build_top_bar(self) -> QHBoxLayout:
         c = self._c
@@ -748,6 +760,7 @@ class MainWindow(QMainWindow):
         btns.setSpacing(8)
         self.connect_btn = QPushButton(tr("Save and connect"))
         self.connect_btn.setObjectName("primary")
+        self.connect_btn.setDefault(True)
         self.connect_btn.clicked.connect(self._on_connect_clicked)
         self.del_account_btn = QPushButton(tr("Delete"))
         self.del_account_btn.setObjectName("danger")
@@ -963,6 +976,7 @@ class MainWindow(QMainWindow):
         controls.addWidget(self.cont_edit)
         controls.addWidget(self.cont_del)
         root.addLayout(controls)
+        self._update_contact_actions()
         return page
 
     def _build_history_page(self) -> QWidget:
@@ -1007,6 +1021,7 @@ class MainWindow(QMainWindow):
         row.addWidget(self.open_rec_btn)
         row.addStretch(1)
         root.addLayout(row)
+        self._update_history_actions()
         return page
 
     @staticmethod
@@ -1025,6 +1040,51 @@ class MainWindow(QMainWindow):
         table.horizontalHeader().setHighlightSections(False)
         table.horizontalHeader().setDefaultAlignment(
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+    # ---------- пустые состояния и активность кнопок ----------
+
+    def _empty_label(self, table: QTableWidget) -> QLabel:
+        """Подпись-заглушка по центру пустой таблицы."""
+        lbl = getattr(table, "_empty_label", None)
+        if lbl is None:
+            lbl = QLabel(table.viewport())
+            lbl.setObjectName("emptyLabel")
+            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl.setWordWrap(True)
+            lbl.setAttribute(
+                Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+            table._empty_label = lbl
+            table.viewport().installEventFilter(self)
+        return lbl
+
+    def _set_empty(self, table: QTableWidget, text: str | None) -> None:
+        lbl = self._empty_label(table)
+        lbl.setText(text or "")
+        lbl.setVisible(bool(text))
+        lbl.setGeometry(table.viewport().rect())
+
+    def _update_contacts_empty(self) -> None:
+        table = self.cont_table
+        if table.rowCount() == 0:
+            self._set_empty(table, tr("no contacts yet — add one with +"))
+            return
+        visible = any(not table.isRowHidden(r)
+                      for r in range(table.rowCount()))
+        self._set_empty(table, None if visible else tr("nothing found"))
+
+    def _update_contact_actions(self) -> None:
+        has = bool(getattr(self, "_selected_contact", None))
+        for name in ("cont_edit", "cont_del"):
+            btn = getattr(self, name, None)
+            if btn is not None:
+                btn.setEnabled(has)
+
+    def _update_history_actions(self) -> None:
+        has = getattr(self, "_history_row", None) is not None
+        for name in ("redial_btn", "open_rec_btn"):
+            btn = getattr(self, name, None)
+            if btn is not None:
+                btn.setEnabled(has)
 
     # ---------- статус и аккаунты ----------
 
@@ -1310,6 +1370,8 @@ class MainWindow(QMainWindow):
             table.blockSignals(blocked)
             self._filter_contacts(self.cont_search.text())
         self._fill_transfer_contacts(items)
+        self._update_contacts_empty()
+        self._update_contact_actions()
         return False
 
     def _filter_contacts(self, text: str) -> None:
@@ -1323,6 +1385,7 @@ class MainWindow(QMainWindow):
             hay = ((i0.text() if i0 else "") + " " +
                    (i1.text() if i1 else "")).lower()
             table.setRowHidden(row, bool(query) and query not in hay)
+        self._update_contacts_empty()
 
     def _fill_transfer_contacts(self, items: list[dict] | None = None) -> None:
         if not hasattr(self, "transfer_combo"):
@@ -1358,10 +1421,12 @@ class MainWindow(QMainWindow):
         selected = self.cont_table.selectedItems()
         if not selected:
             self._selected_contact = None
+            self._update_contact_actions()
             return
         row = selected[0].row()
         item = self.cont_table.item(row, 1)
         self._selected_contact = item.text() if item is not None else None
+        self._update_contact_actions()
 
     def _on_contact_activated(self, row: int, _col: int = 0) -> None:
         item = self.cont_table.item(row, 1)
@@ -1397,7 +1462,7 @@ class MainWindow(QMainWindow):
         menu.addSeparator()
         menu.addAction(tr("Call"), lambda: self._call_contact(num))
         menu.addAction(tr("Edit…"), lambda: self._edit_contact(num))
-        menu.addAction(tr("Delete"), lambda: self._delete_contact(num))
+        menu.addAction(tr("Delete"), self._on_contact_del)
         menu.exec(table.viewport().mapToGlobal(pos))
         menu.deleteLater()
 
@@ -1612,6 +1677,9 @@ class MainWindow(QMainWindow):
             table.blockSignals(blocked)
         self._calc_history_widths()
         self._fit_history_columns()
+        self._set_empty(self.hist_table,
+                        tr("call history is empty") if not rows else None)
+        self._update_history_actions()
         return False
 
     def _calc_history_widths(self) -> None:
@@ -1650,22 +1718,30 @@ class MainWindow(QMainWindow):
             self.hist_table.setColumnWidth(col, width)
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
-        if (hasattr(self, "hist_table")
-                and obj is self.hist_table.viewport()
-                and event.type() in (QEvent.Type.Resize, QEvent.Type.Show)):
-            self._fit_history_columns()
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.Show):
+            if (hasattr(self, "hist_table")
+                    and obj is self.hist_table.viewport()):
+                self._fit_history_columns()
+            for attr in ("hist_table", "cont_table"):
+                table = getattr(self, attr, None)
+                if table is not None and obj is table.viewport():
+                    lbl = getattr(table, "_empty_label", None)
+                    if lbl is not None:
+                        lbl.setGeometry(table.viewport().rect())
         return super().eventFilter(obj, event)
 
     def _on_history_selected(self) -> None:
         selected = self.hist_table.selectedItems()
         if not selected:
             self._history_row = None
+            self._update_history_actions()
             return
         row = selected[0].row()
         if 0 <= row < len(self._history_rows):
             self._history_row = self._history_rows[row]
         else:
             self._history_row = None
+        self._update_history_actions()
 
     def _on_history_double_clicked(self, row: int, _col: int = 0) -> None:
         if 0 <= row < len(self._history_rows):
