@@ -165,6 +165,36 @@ class LogWindow(QDialog):
         self.hide()
 
 
+class ConfirmCloseDialog(QDialog):
+    """QDialog с подтверждением закрытия (например, несохранённые изменения).
+
+    Спрашивает подтверждение и при закрытии крестиком, и по Escape.
+    """
+
+    def __init__(self, parent: QWidget | None = None, *,
+                 confirm_close=None) -> None:
+        super().__init__(parent)
+        self._confirm_close = confirm_close
+
+    def _allowed(self) -> bool:
+        if self._confirm_close is None:
+            return True
+        try:
+            return bool(self._confirm_close())
+        except Exception:
+            return True
+
+    def reject(self) -> None:
+        if self._allowed():
+            super().reject()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        # У QDialog closeEvent сводится к reject() — проводим через него,
+        # чтобы крестик окна тоже спрашивал подтверждение.
+        event.ignore()
+        self.reject()
+
+
 class ContactDialog(QDialog):
     """Диалог добавления/редактирования контакта."""
 

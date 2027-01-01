@@ -422,6 +422,84 @@ class TestUxPolish(unittest.TestCase):
         self.assertIn(("contacts", w._c["text"]), calls)
         self.assertIn(("keypad", w._c["muted"]), calls)
 
+    def test_dial_field_has_persistent_label(self):
+        w = self.win
+        self.assertEqual(w.dial_label.text(), appmod.tr("Number or address"))
+        self.assertEqual(w.dial_label.objectName(), "sectionTitle")
+
+    def test_account_dialog_dirty_and_close_confirm(self):
+        w = self.win
+        saved = dict(w.settings.data)
+        try:
+            for k, e in w.entries.items():
+                e.setText(str(w.settings.data.get(k, "")))
+            self.assertFalse(w._account_dialog_dirty())
+            w.entries["display_name"].setText("Новое имя")
+            self.assertTrue(w._account_dialog_dirty(),
+                            "изменённое поле не считается несохранённым")
+            calls = []
+            orig_confirm = w._confirm
+            w._confirm = lambda title, text: calls.append((title, text)) or False
+            try:
+                self.assertFalse(w._account_dialog_can_close())
+                self.assertTrue(calls, "не спросило подтверждение")
+                w._confirm = lambda title, text: True
+                self.assertTrue(w._account_dialog_can_close())
+            finally:
+                w._confirm = orig_confirm
+        finally:
+            w.settings.data.clear()
+            w.settings.data.update(saved)
+            for k, e in w.entries.items():
+                e.setText(str(w.settings.data.get(k, "")))
+
+    def test_confirm_close_dialog_blocks_without_permission(self):
+        from widgets import ConfirmCloseDialog
+        state = {"allow": False}
+        dlg = ConfirmCloseDialog(self.win,
+                                 confirm_close=lambda: state["allow"])
+        dlg.show()
+        _pump()
+        dlg.close()
+        _pump()
+        self.assertTrue(dlg.isVisible(), "закрылся без подтверждения")
+        state["allow"] = True
+        dlg.close()
+        _pump()
+        self.assertFalse(dlg.isVisible())
+        dlg.deleteLater()
+
+    def test_record_button_uses_amber_accent(self):
+        w = self.win
+        w._handle_rec_state(True, "rec")
+        self.assertEqual(w.rec_btn.property("accent"), "amber")
+        self.assertEqual(w.rec_btn._color, w._c["amber"])
+        w._handle_rec_state(False, "")
+        self.assertEqual(w.rec_btn.property("accent"), "none")
+        self.assertEqual(w.rec_btn._color, w._c["amber"])
+
+    def test_danger_button_separated_from_save(self):
+        w = self.win
+        lay = None
+
+        def find(layout):
+            nonlocal lay
+            for i in range(layout.count()):
+                it = layout.itemAt(i)
+                if it.widget() is w.connect_btn:
+                    lay = layout
+                    return
+                if it.layout() is not None:
+                    find(it.layout())
+
+        find(w._account_win.layout())
+        self.assertIsNotNone(lay)
+        i_save = lay.indexOf(w.connect_btn)
+        i_status = lay.indexOf(w.account_status)
+        i_del = lay.indexOf(w.del_account_btn)
+        self.assertTrue(i_save < i_status < i_del,
+                        "Удалить не должно стоять вплотную к Сохранить")
+
 
 if __name__ == "__main__":
     unittest.main()

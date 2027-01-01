@@ -226,6 +226,10 @@ QPushButton#danger {{
     border-color: {c['red_border']};
     color: {c['red']};
 }}
+QPushButton#danger:hover {{
+    background: {c['red_border']};
+    color: #ffffff;
+}}
 QPushButton#keypadButton {{
     background: {c['panel']};
     border: 1px solid {c['border']};

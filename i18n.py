@@ -171,6 +171,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         ),
         "nothing found": "ничего не найдено",
         "call history is empty": "история звонков пуста",
+        "Number or address": "Номер или адрес",
+        "Unsaved changes": "Несохранённые изменения",
+        "Close settings without saving?": (
+            "Закрыть настройки без сохранения?"
+        ),
         "error writing call history: {exc}": (
             "ошибка записи истории звонков: {exc}"
         ),
@@ -441,6 +446,11 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
         ),
         "nothing found": "nessun risultato",
         "call history is empty": "cronologia chiamate vuota",
+        "Number or address": "Numero o indirizzo",
+        "Unsaved changes": "Modifiche non salvate",
+        "Close settings without saving?": (
+            "Chiudere le impostazioni senza salvare?"
+        ),
         "error writing call history: {exc}": (
             "errore di scrittura della cronologia chiamate: {exc}"
         ),

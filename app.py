@@ -67,6 +67,7 @@ import theme  # noqa: E402
 from recorder import Recorder, real_home  # noqa: E402
 from tray import Tray, enable_autostart, is_autostart_enabled  # noqa: E402
 from widgets import (  # noqa: E402
+    ConfirmCloseDialog,
     ContactDialog,
     IconButton,
     LogWindow,
@@ -668,7 +669,8 @@ class MainWindow(QMainWindow):
         return row
 
     def _build_account_dialog(self) -> QDialog:
-        dlg = QDialog(self)
+        dlg = ConfirmCloseDialog(
+            self, confirm_close=self._account_dialog_can_close)
         dlg.setWindowTitle(tr("Settings — Account"))
         dlg.resize(500, 650)
         root = QVBoxLayout(dlg)
@@ -771,8 +773,9 @@ class MainWindow(QMainWindow):
         self.account_status.setObjectName("mutedLabel")
         self.account_status.setWordWrap(True)
         btns.addWidget(self.connect_btn)
-        btns.addWidget(self.del_account_btn)
         btns.addWidget(self.account_status, 1)
+        btns.addSpacing(8)
+        btns.addWidget(self.del_account_btn)
         root.addLayout(btns)
 
         dlg.hide()
@@ -793,6 +796,10 @@ class MainWindow(QMainWindow):
         root = QVBoxLayout(content)
         root.setContentsMargins(4, 8, 4, 4)
         root.setSpacing(8)
+
+        self.dial_label = QLabel(tr("Number or address"))
+        self.dial_label.setObjectName("sectionTitle")
+        root.addWidget(self.dial_label)
 
         self.number_entry = QLineEdit()
         self.number_entry.setObjectName("dialEntry")
@@ -889,7 +896,7 @@ class MainWindow(QMainWindow):
             "dnd", tr("Do not disturb"), color=c["text"], size="md",
             checkable=True, callback=self._toggle_dnd)
         self.rec_btn = IconButton(
-            "record", tr("Record call"), color=c["red"], size="md",
+            "record", tr("Record call"), color=c["amber"], size="md",
             callback=self._toggle_record)
         for btn in (self.hold_btn, self.mute_btn,
                     self.dnd_btn, self.rec_btn):
@@ -974,6 +981,7 @@ class MainWindow(QMainWindow):
             size="md", accent="red", callback=self._on_contact_del)
         controls.addWidget(self.cont_add)
         controls.addWidget(self.cont_edit)
+        controls.addSpacing(8)
         controls.addWidget(self.cont_del)
         root.addLayout(controls)
         self._update_contact_actions()
@@ -1846,6 +1854,38 @@ class MainWindow(QMainWindow):
             self.audio_player_combo, devices.get("sinks", []),
             str(cur_play or audio_devices.DEFAULT_AUDIO))
 
+    def _account_dialog_dirty(self) -> bool:
+        """Есть ли в форме настроек несохранённые изменения."""
+        d = self.settings.data
+        for key, entry in getattr(self, "entries", {}).items():
+            cur = entry.text()
+            if key != "password":
+                cur = cur.strip()
+            if cur != str(d.get(key, "")):
+                return True
+        combos = (
+            ("transport", getattr(self, "transport_combo", None)),
+            ("answermode", getattr(self, "answermode_combo", None)),
+            ("audio_source", getattr(self, "audio_source_combo", None)),
+            ("audio_player", getattr(self, "audio_player_combo", None)),
+            ("language", getattr(self, "language_combo", None)),
+        )
+        for key, combo in combos:
+            if combo is None:
+                continue
+            cur = combo.currentData()
+            if str(cur or "") != str(d.get(key, "") or ""):
+                return True
+        return False
+
+    def _account_dialog_can_close(self) -> bool:
+        if not self._account_dialog_dirty():
+            return True
+        return self._confirm(
+            tr("Unsaved changes"),
+            tr("Close settings without saving?"),
+        )
+
     def _show_account_window(self) -> None:
         self._refresh_audio_combos(refresh=True)
         self._account_win.show()
@@ -2200,8 +2240,8 @@ class MainWindow(QMainWindow):
         self._update_call_controls()
         self._update_dnd_button()
         if self.recorder.active:
-            self.rec_btn.set_icon("stop", self._c["red"])
-            self.rec_btn.set_accent("red")
+            self.rec_btn.set_icon("stop", self._c["amber"])
+            self.rec_btn.set_accent("amber")
             self.rec_btn.setToolTip(tr("Stop recording"))
         if self._phase != "idle":
             call = next(iter(self._calls.values()), None)
@@ -2481,10 +2521,10 @@ class MainWindow(QMainWindow):
     def _handle_rec_state(self, active: bool, text: str) -> bool:
         c = self._c
         if active:
-            self.rec_btn.set_icon("stop", c["red"])
-            self.rec_btn.set_accent("red")
+            self.rec_btn.set_icon("stop", c["amber"])
+            self.rec_btn.set_accent("amber")
         else:
-            self.rec_btn.set_icon("record", c["red"])
+            self.rec_btn.set_icon("record", c["amber"])
             self.rec_btn.set_accent(None)
         self.rec_btn.setToolTip(
             tr("Stop recording") if active else tr("Record call"))
